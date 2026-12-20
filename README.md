@@ -1,5 +1,7 @@
 # 织章
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 织章是 DeepSeek Harness Web 的写作插件，支持番茄长篇与今日头条。作者在书房管理正文、章纲和设定，也可以在 DsH 对话里交办写作，再回工作台逐段采纳。
 
 ## 安装与更新
@@ -28,3 +30,7 @@ dsh --profile web --host 127.0.0.1 --port 3080
 | 查询 SQLite 表、字段和索引 | [数据库结构](docs/schema.md) |
 
 本地开发使用 `npm ci`、`npm run verify` 和 `npm run dev`。本地预览可操作稿件和手动演练候选采纳，模型作业由 DsH 宿主提供。
+
+## 许可证
+
+本项目自 2026-12-20 起按 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE) 提供。该许可证属于 **source-available（源代码可用）** 许可证，而非 OSI 认可的开源许可证。此前已发布的版本仍按其发布时随附的许可证提供；第三方组件继续适用各自的许可证。

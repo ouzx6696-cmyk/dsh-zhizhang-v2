@@ -2,6 +2,7 @@
   "name": "@zhizhang/dsh-workbench",
   "version": "3.3.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "description": "Author-controlled Fanqie and Toutiao workbench for DeepSeek Harness",
   "type": "module",
   "engines": {
@@ -34,6 +35,7 @@
     "./locale/*.json": "./src/bundle/locale/*.json"
   },
   "files": [
+    "LICENSE",
     "dist",
     "src/client/workbench.html",
     "src/client/workbench.css",
