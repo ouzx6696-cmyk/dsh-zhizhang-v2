@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="织章工作台">
+  <rect x="2" y="2" width="60" height="60" rx="10" fill="#f9f7f3" stroke="#e3ded5" stroke-width="2" />
+  <path d="M18 19h28M18 29h20M18 39h24M18 48h14" stroke="#1d1c1a" stroke-width="3" stroke-linecap="round" />
+  <circle cx="46" cy="45" r="5" fill="#d9772b" />
+</svg>

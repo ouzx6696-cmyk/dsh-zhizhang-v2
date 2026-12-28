@@ -442,6 +442,7 @@ test("Tiered Autopilot: 5-step pipeline, byte-identical L0+L1+L2 prefix reuse, g
 
     try {
       const projId = (await host.command("project.create", { product: "fanqie", name: "自治测试长篇" })).body.result.id;
+      await host.command("controls.save", { projectId: projId, ignoreNames: ["沈砚"] });
       const ch1 = (await host.command("document.create", { projectId: projId, title: "第1章 祠堂立威" })).body.result.id;
       const ch2 = (await host.command("document.create", { projectId: projId, title: "第2章 官兵破门" })).body.result.id;
 

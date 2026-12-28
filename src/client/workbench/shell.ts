@@ -1,4 +1,5 @@
 import type {
+  AiProposalDto,
   CandidateQaReport,
   NovelTreeDto,
   Product,
@@ -9,8 +10,8 @@ import type {
   WorkspaceSnapshot,
 } from "../../contracts/workspace-dto.ts";
 import { apiRequest, fetchWorkspaceState } from "./api.ts";
-import { createAppearancePopover } from "./appearance.ts";
-import { countNonWhitespaceChars } from "./diff.ts";
+import { createAppearanceController } from "./appearance.ts";
+import { countHanChars, countNonWhitespaceChars } from "./diff.ts";
 import { byId } from "./dom.ts";
 import { createDraftVault, type EditorBase } from "./draft-vault.ts";
 import { createModalController } from "./modal.ts";
@@ -63,7 +64,10 @@ function quickEstimateTokens(text: string): number {
 
 export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
   enhanceNavbar(document.querySelector<HTMLElement>("header.top"));
-  createAppearancePopover(byId<HTMLButtonElement>("theme-toggle"));
+  createAppearanceController({
+    toggleButton: byId<HTMLButtonElement>("theme-toggle"),
+    popover: byId("appearance-popover"),
+  });
 
   const editor = byId<HTMLTextAreaElement>("body");
   const modal = createModalController(byId<HTMLDialogElement>("workbench-dialog"));
@@ -83,14 +87,13 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
       const form = byId<HTMLFormElement>("start-run");
       const tokenLimit = form.elements.namedItem("tokenLimit") as HTMLInputElement | null;
       if ((hint.action === "increase_budget" || hint.action === "increase_output_limit") && tokenLimit) {
-        const currentVal = Number(tokenLimit.value || 12000);
-        const nextVal = Math.max(12000, currentVal + 4000);
+        const currentVal = Number(tokenLimit.value || 16000);
+        const nextVal = Math.max(16000, currentVal + 4000);
         tokenLimit.value = String(nextVal);
-        tokenLimit.focus();
-        notice(`已将令牌预算预填提升至 ${nextVal.toLocaleString("zh-Hans")}，可直接重试或创建新任务。`);
+        notice("已自动放宽本次写作输出额度，可直接点击重试。");
         return;
       }
-      notice("建议在模型设置中关闭深度思考后点击“开始生成”原地重试。");
+      notice("建议在模型设置中关闭深度思考后点击重试。");
     },
   });
   const modulesById = new Map(modules.map((mod) => [mod.id, mod]));
@@ -108,6 +111,7 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
   let projectId = "";
   let documentId = "";
   let pollTimer: number | undefined;
+  let idlePollTimer: number | undefined;
   let loadSequence = 0;
   let editSequence = 0;
   let editorBase: EditorBase | undefined;
@@ -115,7 +119,7 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
   let budgetTimer: number | undefined;
   let composing = false;
   let toolDocument: string | undefined;
-  let activePipelineTab: PipelineTabId = "runs";
+  let activePipelineTab: PipelineTabId = "workflow";
   let activeWorkspaceView: WorkspaceViewId = "writing";
   let usingCustomTree = false;
   function notice(message: string, isError = false): void {
@@ -286,12 +290,42 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
     }
   }
 
+  function syncSaveIndicator(): void {
+    const active = snapshot.active;
+    if (!active) return;
+    const isDirty = dirty();
+    const saveBtn = byId<HTMLButtonElement>("save");
+    saveBtn.classList.toggle("primary", isDirty);
+    const saved = vault.read(active.id);
+    const stale = Boolean(saved && saved.revisionId !== active.revisionId);
+    const draftStatus = byId("draft-status");
+    draftStatus.replaceChildren();
+    if (stale) {
+      draftStatus.className = "status-warning";
+      draftStatus.textContent = "本地编辑基于旧版本，需核对";
+    } else if (isDirty || saved) {
+      draftStatus.className = "status-warning";
+      draftStatus.append(el("span", "", "draft-dirty-dot"), document.createTextNode(isDirty ? "未保存" : "已恢复本地草稿"));
+    } else if (active.revisionId) {
+      draftStatus.className = "status-muted";
+      draftStatus.textContent = "已自动保存";
+    } else {
+      draftStatus.className = "status-muted";
+      draftStatus.textContent = "尚未保存";
+    }
+  }
+
   function updateEditorMetrics(): void {
     const chars = countNonWhitespaceChars(editor.value);
+    const han = countHanChars(editor.value);
     const rangeHint = activeModule()?.wordCountHint(snapshot) ?? "";
-    byId("word-count").textContent = rangeHint
-      ? `${chars.toLocaleString("zh-Hans")} 字 · ${rangeHint}`
-      : `${chars.toLocaleString("zh-Hans")} 字`;
+    const parts = [
+      `纯汉字 ${han.toLocaleString("zh-Hans")} 字`,
+      `番茄口径 ${chars.toLocaleString("zh-Hans")} 字`,
+      rangeHint,
+    ].filter(Boolean);
+    byId("word-count").textContent = parts.join(" · ");
+    syncSaveIndicator();
   }
 
   function updateBudgetHint(): void {
@@ -305,13 +339,13 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
       quickEstimateTokens(active.title) +
       quickEstimateTokens(instruction.value) +
       512;
-    const recommended = Math.max(8000, Math.ceil((estimate * 2 + 2400) / 1000) * 1000);
+    const recommended = Math.max(12000, Math.ceil((estimate * 2 + 2400) / 1000) * 1000);
     if (toolDocument !== active.id || !tokenLimit.value || tokenLimit.value === tokenLimit.dataset.suggested) {
       tokenLimit.value = String(recommended);
     }
     tokenLimit.dataset.suggested = String(recommended);
     byId("budget-hint").textContent =
-      `校准输入估算约 ${estimate.toLocaleString("zh-Hans")} token · 建议总额 ${recommended.toLocaleString("zh-Hans")}（含输出余量）`;
+      `已自动匹配本次写作上下文配额（约 ${Math.round(estimate / 1.4).toLocaleString("zh-Hans")} 字参考材料）`;
   }
 
   async function loadState(ifSequence?: number, background = false): Promise<void> {
@@ -411,6 +445,7 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
     },
     switchWorkspaceView,
     switchPipelineTab,
+    locateParagraph: (paragraphText, lineIndex) => locateEditorParagraph(paragraphText, lineIndex ?? null),
     change,
     request,
     notice,
@@ -607,11 +642,34 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
       session.onCreateDocumentFormChanged?.(project?.product === id);
     }
 
+    // U14: Hide Fanqie-only studio view tabs when a Toutiao project is selected
+    const hideStudioTabs = project?.product === "toutiao";
+    for (const btn of document.querySelectorAll<HTMLButtonElement>("[data-studio-only=\"true\"]")) {
+      btn.hidden = hideStudioTabs;
+    }
+    if (hideStudioTabs && ["outline", "worldbook", "deconstruct", "techniques"].includes(activeWorkspaceView)) {
+      switchWorkspaceView("writing");
+    }
+
+    // U08: Unified pending-decisions inbox badge in topbar
+    const pendingNow = pendingCandidate();
+    const pendingCandidateCount = pendingNow && !locked ? 1 : 0;
+    const pendingProposalCount = snapshot.pendingProposalCount ?? 0;
+    const pendingAgentWriteCount = snapshot.latestAgentWrite && !snapshot.latestAgentWrite.rolledBack ? 1 : 0;
+    const totalPending = pendingCandidateCount + pendingProposalCount + pendingAgentWriteCount;
+    const inboxBtn = document.getElementById("pending-inbox-btn");
+    const inboxCount = document.getElementById("pending-inbox-count");
+    if (inboxBtn && inboxCount) {
+      inboxBtn.hidden = !project;
+      inboxCount.textContent = String(totalPending);
+      inboxCount.classList.toggle("has-items", totalPending > 0);
+    }
+
     byId("breadcrumb").textContent = project
       ? active
         ? `${project.name} / ${active.title || "微头条"}`
         : project.name
-      : "未选择项目";
+      : "书房";
 
     byId("empty").hidden = Boolean(active);
     byId("manuscript").hidden = !active;
@@ -664,16 +722,6 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
     else selectionMicrobar.refresh();
     updateEditorMetrics();
 
-    const draftStatus = byId("draft-status");
-    draftStatus.textContent = stale
-      ? "本地编辑基于旧版本，需核对"
-      : saved
-        ? "已恢复本地编辑"
-        : hasDraft
-          ? "已保存"
-          : "尚未保存";
-    draftStatus.className = stale ? "status-warning" : saved ? "status-warning" : "status-muted";
-
     const conflictBanner = byId("conflict-banner");
     conflictBanner.hidden = !stale;
     if (stale) {
@@ -687,7 +735,7 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
       switchPipelineTab("workflow");
     }
 
-    const pending = pendingCandidate();
+    const pending = pendingNow;
     const run = runningRun() ?? uncertainRun() ?? snapshot.runs?.[0];
     if (pending && !locked) {
       const candidateQa = pending.candidateQa ? (JSON.parse(pending.candidateQa) as CandidateQaReport) : undefined;
@@ -697,6 +745,7 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
         originalBody: active.body ?? "",
         candidateBody: pending.candidateBody ?? "",
         candidateQa,
+        hygieneReport: pending.hygieneReport ?? undefined,
         refinementRounds: pending.refinementRounds ?? 0,
         canAdopt: pending.baseRevisionId === active.revisionId,
       });
@@ -720,10 +769,9 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
     const statusLabel = run ? RUN_STATE_LABELS[run.state] ?? run.state : "";
     const statusParts = [
       statusLabel,
-      run ? `用量 ${run.settled} / ${run.reserved}` : "",
-      run?.generationError ? `原因 ${run.generationError}` : "",
+      run?.generationError ? `原因：${run.generationError}` : "",
       run?.recoveryHints?.[0]?.message ?? "",
-      run?.generationState === "uncertain" ? "请先查 DsH 提供方用量再核对" : "",
+      run?.generationState === "uncertain" ? "请核对模型用量后继续" : "",
     ].filter(Boolean);
     runStatusEl.textContent = statusParts.join(" · ");
 
@@ -751,6 +799,19 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
     if (pollTimer && !hasOpenJob) {
       window.clearInterval(pollTimer);
       pollTimer = undefined;
+    }
+
+    // U02: Low-frequency background poll when a project is open so Agent writes appear automatically
+    if (!idlePollTimer && projectId && !hasOpenJob) {
+      idlePollTimer = window.setInterval(() => {
+        if (!document.hidden && !composing && projectId) {
+          void coordinator.runBackgroundPoll(() => loadState(snapshot.asOfSeq, true));
+        }
+      }, 4000);
+    }
+    if (idlePollTimer && (!projectId || hasOpenJob)) {
+      window.clearInterval(idlePollTimer);
+      idlePollTimer = undefined;
     }
   }
 
@@ -800,6 +861,104 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
   byId("quick-jump").onclick = () => commandPalette.open("jump");
   byId("global-search").onclick = () => commandPalette.open("search");
 
+  const gotoWorldbookBtn = document.getElementById("goto-worldbook-btn");
+  if (gotoWorldbookBtn) {
+    gotoWorldbookBtn.onclick = () => switchWorkspaceView("worldbook");
+  }
+
+  // U08: Unified pending inbox modal
+  async function openPendingInbox(): Promise<void> {
+    const dialog = document.getElementById("pending-inbox-dialog") as HTMLDialogElement | null;
+    if (!dialog) return;
+    const panel = el("div", { className: "pending-inbox-panel" });
+    const header = el("div", { className: "pending-inbox-head" });
+    header.append(el("h2", { text: "待我决定" }));
+    const closeBtn = el("button", { className: "nav-toggle", text: "关闭" });
+    closeBtn.type = "button";
+    closeBtn.onclick = () => dialog.close();
+    header.append(closeBtn);
+    panel.append(header);
+
+    const list = el("div", { className: "pending-inbox-list" });
+    let itemsAdded = 0;
+
+    const pending = pendingCandidate();
+    if (pending && snapshot.active) {
+      itemsAdded++;
+      const row = el("div", { className: "pending-inbox-item" });
+      const info = el("div");
+      info.append(
+        el("p", { className: "setting-title", text: `候选稿待采纳 · ${snapshot.active.title || "当前稿件"}` }),
+        el("p", { className: "setting-meta", text: `包含新的改写或续写候选，等待逐段对照采纳` }),
+      );
+      const jumpBtn = el("button", { className: "primary", text: "前往对照" });
+      jumpBtn.type = "button";
+      jumpBtn.onclick = () => {
+        dialog.close();
+        switchWorkspaceView("writing");
+        byId("comparison").scrollIntoView?.({ behavior: "smooth", block: "start" });
+      };
+      row.append(info, jumpBtn);
+      list.append(row);
+    }
+
+    if (snapshot.latestAgentWrite && !snapshot.latestAgentWrite.rolledBack) {
+      itemsAdded++;
+      const write = snapshot.latestAgentWrite;
+      const row = el("div", { className: "pending-inbox-item" });
+      const info = el("div");
+      info.append(
+        el("p", { className: "setting-title", text: "协作直写记录" }),
+        el("p", { className: "setting-meta", text: write.summary || "创作伙伴刚刚更新了正文，可随时一键撤销" }),
+      );
+      const undoBtn = el("button", { text: "撤销直写" });
+      undoBtn.type = "button";
+      undoBtn.onclick = () => {
+        dialog.close();
+        void perform(() => change("agent.rollback_write", { writeId: write.id }, { clearDraft: true, message: "已撤销协作直写" }));
+      };
+      row.append(info, undoBtn);
+      list.append(row);
+    }
+
+    if (projectId && currentProjectProduct() === "fanqie") {
+      try {
+        const proposals = await request<readonly AiProposalDto[]>("proposal.list", { projectId, status: "pending" });
+        for (const prop of proposals.slice(0, 12)) {
+          itemsAdded++;
+          const row = el("div", { className: "pending-inbox-item" });
+          const info = el("div");
+          info.append(
+            el("p", { className: "setting-title", text: `待审提案 · ${prop.kind}` }),
+            el("p", { className: "setting-meta", text: prop.sourceRef || "来自写作分析或协作提案" }),
+          );
+          const openBtn = el("button", { text: "前往设定库审批" });
+          openBtn.type = "button";
+          openBtn.onclick = () => {
+            dialog.close();
+            switchWorkspaceView("worldbook");
+          };
+          row.append(info, openBtn);
+          list.append(row);
+        }
+      } catch {
+        // Ignore if proposal listing unavailable
+      }
+    }
+
+    if (itemsAdded === 0) {
+      list.append(el("p", { className: "muted-copy", text: "当前没有待决事项，稿件与设定均已落定。" }));
+    }
+    panel.append(list);
+    dialog.replaceChildren(panel);
+    if (!dialog.open) dialog.showModal();
+  }
+
+  const inboxButton = document.getElementById("pending-inbox-btn");
+  if (inboxButton) {
+    inboxButton.onclick = () => void perform(openPendingInbox);
+  }
+
   // Manuscript editing listeners & global shortcuts
   editor.addEventListener("input", () => {
     editSequence++;
@@ -811,7 +970,25 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
   editor.addEventListener("compositionend", () => { composing = false; stash(); });
   editor.addEventListener("blur", stash);
   window.addEventListener("pagehide", stash);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stash(); });
+  // U02: Immediately refresh on focus, visibility restore, or handoff result
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stash();
+    } else if (projectId && !composing) {
+      void coordinator.runBackgroundPoll(() => loadState(snapshot.asOfSeq, true));
+    }
+  });
+  window.addEventListener("focus", () => {
+    if (projectId && !composing) {
+      void coordinator.runBackgroundPoll(() => loadState(snapshot.asOfSeq, true));
+    }
+  });
+  window.addEventListener("message", (event) => {
+    const data = event.data as { type?: string } | null;
+    if (data && data.type === "zhizhang:handoff-result" && projectId && !composing) {
+      void coordinator.runBackgroundPoll(() => loadState(snapshot.asOfSeq, true));
+    }
+  });
 
   window.addEventListener("keydown", (event) => {
     // FE-27: shortcuts must never fire in the middle of an IME composition,
@@ -911,19 +1088,36 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
 
   bindClick("save", () => change("draft.save", { body: editor.value }, { clearDraft: true }));
 
-  // Candidate adoption & shared run management
-  bindForm("start-run", (values, form) => {
+  // Candidate adoption & shared run management (U06: streamlined one-step start + generate)
+  bindForm("start-run", async (values, form) => {
     const session = snapshot.active ? sessions.get(snapshot.active.product) : undefined;
     const extra = session?.collectRunStartParams?.(form) ?? {};
-    return change(
+    const started = await change<{ id?: string }>(
       "run.start",
-      { ...values, tokenLimit: Number(values.tokenLimit), ...extra },
+      { ...values, tokenLimit: Number(values.tokenLimit || 16000), ...extra },
       { savedVersion: true, message: "已创建写作任务" },
     );
+    const runId = started?.id ?? runningRun()?.id;
+    if (runId) {
+      const genForm = byId<HTMLFormElement>("generate-run");
+      const genFields = formFields(genForm);
+      if (genFields.provider && genFields.model) {
+        await change(
+          "run.generate",
+          {
+            provider: genFields.provider,
+            model: genFields.model,
+            autoQa: genFields.autoQa === "on",
+            runId,
+          },
+          { message: "正在后台生成候选稿" },
+        );
+      }
+    }
   });
 
   bindClick("estimate-budget", async () => {
-    if (dirty()) throw new Error("保存当前正文后即可按该修订核算预算。");
+    if (dirty()) throw new Error("保存当前正文后即可核算本次参考材料容量。");
     const form = byId<HTMLFormElement>("start-run");
     const instruction = form.elements.namedItem("instruction") as HTMLTextAreaElement;
     const tokenLimit = form.elements.namedItem("tokenLimit") as HTMLInputElement;
@@ -941,13 +1135,13 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
     tokenLimit.dataset.suggested = String(recommended);
     const maxOutput = Math.max(0, Number(tokenLimit.value) - inputReserve);
     byId("budget-hint").textContent =
-      `首轮写作预留约 ${inputReserve} token，当前额度最多可输出 ${maxOutput}。质检与回改使用任务剩余额度。`;
+      `已就绪：参考材料约 ${Math.round(inputReserve / 1.4).toLocaleString("zh-Hans")} 字，预计可输出约 ${Math.round(maxOutput / 1.4).toLocaleString("zh-Hans")} 字。`;
   });
 
   bindForm("complete-run", async (values, form) => {
     const current = runningRun();
     if (!current) return;
-    await change("run.complete", { ...values, tokens: Number(values.tokens), runId: current.id }, { message: "候选稿已导入" });
+    await change("run.complete", { ...values, tokens: Number(values.tokens || 0), runId: current.id }, { message: "候选稿已导入" });
     form.reset();
   });
 
@@ -999,7 +1193,7 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
     await change(
       "run.generate",
       { ...values, autoQa: values.autoQa === "on", runId: run.id },
-      { message: "DsH 正在生成候选稿" },
+      { message: "正在后台生成候选稿" },
     );
   });
 
@@ -1037,7 +1231,7 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
       }
       const fragment = document.createDocumentFragment();
       for (const entry of entries) {
-        const label = `${RUN_STATE_LABELS[entry.state] ?? entry.state} · ${entry.settled} / ${entry.reserved} token`;
+        const label = `${RUN_STATE_LABELS[entry.state] ?? entry.state} · #${entry.id.slice(0, 6)}`;
         const button = el("button", label, "history-item");
         button.type = "button";
         button.onclick = () => void perform(() => showRunDetail(entry.id));
@@ -1064,14 +1258,19 @@ export function bootWorkbench(modules: readonly ProductLineUiModule[]): void {
     const detail = await showRunDetail(runId);
     const attemptId = detail.attempts.find(({ state }) => state === "uncertain")?.id;
     if (!attemptId) throw new Error("未找到待核对的生成尝试。");
-    await change("run.reconcile", { runId, attemptId, tokens: Number(values.tokens) }, { message: "用量已完成对账" });
+    await change("run.reconcile", { runId, attemptId, tokens: Number(values.tokens || 0) }, { message: "用量已完成对账" });
   });
 
+  // U05: Narrow / conversation view responsive defaults
   if (viewMode === "conversation") {
     toggleSidebar("navigation", true);
+    toggleSidebar("pipeline", true);
     switchPipelineTab("runs");
+  } else if (window.innerWidth <= 1280) {
+    toggleSidebar("pipeline", true);
+    switchPipelineTab("workflow");
   } else {
-    switchPipelineTab("runs");
+    switchPipelineTab("workflow");
   }
   switchWorkspaceView("writing");
   void perform(async () => {

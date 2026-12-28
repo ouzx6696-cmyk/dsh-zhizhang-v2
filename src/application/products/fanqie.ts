@@ -12,7 +12,7 @@ import {
   type ChapterState,
   type SettingFact,
 } from "../../domain/fanqie/index.ts";
-import { pointAtOffset } from "../../domain/shared/index.ts";
+import { pointAtOffset, splitChapterParagraphs } from "../../domain/shared/index.ts";
 import { stmt, type SqliteDatabase } from "../../storage/index.ts";
 import { projectReadUnit, type AuthorReadUnitFactory } from "../../workflow/author-reads.ts";
 import {
@@ -56,7 +56,34 @@ import {
   saveSlopConfig,
   updateObservation,
 } from "./fanqie/diagnostics.ts";
+import {
+  deleteVoiceSample,
+  getFlavorContract,
+  listVoiceSamples,
+  loadFlavorContract,
+  loadVoiceSamples,
+  saveFlavorContract,
+  saveVoiceSample,
+} from "./fanqie/flavor-service.ts";
+import {
+  checkHygieneAction,
+  getStockpileStats,
+  getStockpileStatsAction,
+  inspectBodyHygiene,
+  inspectCandidateHygiene,
+  loadLatestHygieneReport,
+} from "./fanqie/hygiene-service.ts";
 import { exportProjectBundle, submitProjectImport, type ProjectBundleDiskWriter } from "./fanqie/io.ts";
+import {
+  blueprintCheckAction,
+  capacityEstimateAction,
+  deleteCapacityRow,
+  deleteThread,
+  listCapacityRows,
+  listThreads,
+  saveCapacityRow,
+  saveThread,
+} from "./fanqie/planning-checks.ts";
 import {
   computeParagraphDelta,
   getChapterMemorySyncRecord,
@@ -182,19 +209,52 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
     return ctx.readAuthorModel(row.projectId, { model: "evidence", factId: text(input, "factId") });
   }
 
+  function readStringArray(raw: unknown, fallback: readonly string[] = []): string[] {
+    if (Array.isArray(raw)) {
+      return [...new Set(raw.map((v) => String(v).trim()).filter(Boolean))];
+    }
+    if (typeof raw === "string") {
+      return [...new Set(raw.split(/[,，、;\n]/u).map((v) => v.trim()).filter(Boolean))];
+    }
+    return [...fallback];
+  }
+
   function saveOutline(ctx: WorkspaceContext, row: DocumentRow, input: Input) {
     return ctx.atomic(() => {
       if (row.product !== "fanqie") invalid("documentId", "chapter-required");
       const viewpoint = text(input, "viewpoint");
       const target = count(input, "target");
       if (!target) invalid("target", "positive-length-required");
-      const sections = Object.fromEntries(OUTLINE_SECTIONS.map((name) => [name, text(input, name)]));
-      const value = {
+      const coreScene = typeof input.coreScene === "string" ? input.coreScene.trim() : "";
+      const hasCoreScene = coreScene.length > 0;
+      const sections = Object.fromEntries(
+        OUTLINE_SECTIONS.map((name) => [
+          name,
+          hasCoreScene ? (typeof input[name] === "string" ? (input[name] as string).trim() : "") : text(input, name),
+        ]),
+      );
+      const lockedFacts = hasCoreScene
+        ? (typeof input.lockedFacts === "string" ? input.lockedFacts.trim() : "")
+        : text(input, "lockedFacts");
+      const knowledge = hasCoreScene
+        ? (typeof input.knowledge === "string" ? input.knowledge.trim() : "")
+        : text(input, "knowledge");
+      const value: Record<string, unknown> = {
         viewpoint,
         target,
         sections,
-        lockedFacts: text(input, "lockedFacts"),
-        knowledge: text(input, "knowledge"),
+        lockedFacts,
+        knowledge,
+        ...(coreScene ? { coreScene } : {}),
+        ...(typeof input.continuation === "string" && input.continuation.trim() ? { continuation: input.continuation.trim() } : {}),
+        ...(typeof input.revealCap === "string" && input.revealCap.trim() ? { revealCap: input.revealCap.trim() } : {}),
+        ...(typeof input.closure === "string" && input.closure.trim() ? { closure: input.closure.trim() } : {}),
+        ...(typeof input.entryMode === "string" && input.entryMode.trim() ? { entryMode: input.entryMode.trim() } : {}),
+        ...(typeof input.sceneMethod === "string" && input.sceneMethod.trim() ? { sceneMethod: input.sceneMethod.trim() } : {}),
+        ...(typeof input.titleDraft === "string" && input.titleDraft.trim() ? { titleDraft: input.titleDraft.trim() } : {}),
+        ...(input.summonCharacters !== undefined ? { summonCharacters: readStringArray(input.summonCharacters) } : {}),
+        ...(input.summonRules !== undefined ? { summonRules: readStringArray(input.summonRules) } : {}),
+        ...(input.prereqDocumentIds !== undefined ? { prereqDocumentIds: readStringArray(input.prereqDocumentIds) } : {}),
       };
       ctx.savePlanning(row, value);
       return { ...value, warnings: chapterLengthWarnings(target) };
@@ -233,12 +293,30 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
     const knowledge = typeof input.knowledge === "string"
       ? input.knowledge.trim()
       : (typeof existingPlan.knowledge === "string" ? existingPlan.knowledge : "");
+    const strField = (k: string) =>
+      typeof input[k] === "string"
+        ? (input[k] as string).trim()
+        : (typeof existingPlan[k] === "string" ? (existingPlan[k] as string) : undefined);
+    const arrField = (k: string) =>
+      input[k] !== undefined
+        ? readStringArray(input[k])
+        : (Array.isArray(existingPlan[k]) ? (existingPlan[k] as string[]) : undefined);
     const payload: Record<string, unknown> = {
       viewpoint,
       target: targetRaw,
       sections: mergedSections,
       lockedFacts,
       knowledge,
+      ...(strField("coreScene") !== undefined ? { coreScene: strField("coreScene") } : {}),
+      ...(strField("continuation") !== undefined ? { continuation: strField("continuation") } : {}),
+      ...(strField("revealCap") !== undefined ? { revealCap: strField("revealCap") } : {}),
+      ...(strField("closure") !== undefined ? { closure: strField("closure") } : {}),
+      ...(strField("entryMode") !== undefined ? { entryMode: strField("entryMode") } : {}),
+      ...(strField("sceneMethod") !== undefined ? { sceneMethod: strField("sceneMethod") } : {}),
+      ...(strField("titleDraft") !== undefined ? { titleDraft: strField("titleDraft") } : {}),
+      ...(arrField("summonCharacters") !== undefined ? { summonCharacters: arrField("summonCharacters") } : {}),
+      ...(arrField("summonRules") !== undefined ? { summonRules: arrField("summonRules") } : {}),
+      ...(arrField("prereqDocumentIds") !== undefined ? { prereqDocumentIds: arrField("prereqDocumentIds") } : {}),
     };
 
     const collab = getProjectCollaboration(ctx, row.projectId);
@@ -390,6 +468,51 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
     "settings.read": { scope: "project", handler: (ctx, input) => handleContinuity("settings.read", ctx, input) },
     "reorder.impact": { scope: "project", handler: (ctx, input) => handleContinuity("reorder.impact", ctx, input) },
     "reorder.commit": { scope: "project", handler: (ctx, input) => handleContinuity("reorder.commit", ctx, input) },
+    "chapter.read": {
+      scope: "document",
+      handler: (ctx, _input, row) => {
+        if (!row || row.product !== "fanqie") invalid("documentId", "chapter-required");
+        const planning = ctx.planning(row.id);
+        const planningId = sha256Text(JSON.stringify(planning));
+        const body = row.body ?? "";
+        const paragraphs = splitChapterParagraphs(body).map((span) => ({
+          index: span.index,
+          text: span.text,
+        }));
+        const volumeTitle = row.volumeId
+          ? ((stmt(ctx.db, "SELECT title FROM author_volumes WHERE id = ?;").get(row.volumeId) as { title?: string } | undefined)?.title ?? null)
+          : null;
+        const actTitle = row.actId
+          ? ((stmt(ctx.db, "SELECT title FROM author_acts WHERE id = ?;").get(row.actId) as { title?: string } | undefined)?.title ?? null)
+          : null;
+        const order = ctx.chapterOrder(row.projectId);
+        const chapterNo = order.indexOf(row.id) >= 0 ? order.indexOf(row.id) + 1 : null;
+        return {
+          projectId: row.projectId,
+          documentId: row.id,
+          chapterNo,
+          title: row.title,
+          state: row.state,
+          revisionId: row.revisionId,
+          finalRevisionId: row.finalRevisionId,
+          planningId,
+          planning,
+          summary: row.summary,
+          body,
+          charCount: row.charCount,
+          paragraphs,
+          activeContext: {
+            volumeId: row.volumeId,
+            volumeTitle,
+            actId: row.actId,
+            actTitle,
+            charCount: row.charCount,
+            summary: row.summary,
+            syncStatus: getChapterSyncStatus(ctx, row.id),
+          },
+        };
+      },
+    },
     "chapter.outline": { scope: "document", handler: (ctx, input, row) => saveOutline(ctx, row!, input) },
     "chapter.outline.rollback": { scope: "document", handler: (ctx, input, row) => rollbackOutline(ctx, row!, input) },
     "chapter.outline.propose": { scope: "document", handler: (ctx, input, row) => proposeOrSaveOutline(ctx, row!, input) },
@@ -461,12 +584,28 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
         rollbackAutopilotChapter(ctx, input, (row, body) =>
           ctx.appendDraftRevision(row, body, (saved) => {
             const next: ChapterState = saved.state === "planned" || saved.state === "drafting" ? "drafting" : "drafted";
+            assertChapterTransition(saved.state as ChapterState, next);
             stmt(ctx.db, "UPDATE author_documents SET state = ? WHERE id = ?;").run(next, saved.id);
             syncChapterMemoryAndEntities(ctx, saved.projectId, saved.id, saved.body ?? "");
             ctx.event(saved.projectId, "chapter", "document.state", { documentId: saved.id, state: next });
           }),
         ),
     },
+    "flavor.get": { scope: "project", handler: (ctx, input) => getFlavorContract(ctx, input) },
+    "flavor.save": { scope: "project", handler: (ctx, input) => saveFlavorContract(ctx, input) },
+    "voice_sample.list": { scope: "project", handler: (ctx, input) => listVoiceSamples(ctx, input) },
+    "voice_sample.save": { scope: "project", handler: (ctx, input) => saveVoiceSample(ctx, input) },
+    "voice_sample.delete": { scope: "project", handler: (ctx, input) => deleteVoiceSample(ctx, input) },
+    "hygiene.check": { scope: "project", handler: (ctx, input) => checkHygieneAction(ctx, input) },
+    "stats.stockpile": { scope: "project", handler: (ctx, input) => getStockpileStatsAction(ctx, input) },
+    "blueprint.check": { scope: "project", handler: (ctx, input) => blueprintCheckAction(ctx, input) },
+    "capacity.estimate": { scope: "project", handler: (ctx, input) => capacityEstimateAction(ctx, input) },
+    "thread.list": { scope: "project", handler: (ctx, input) => listThreads(ctx, input) },
+    "thread.save": { scope: "project", handler: (ctx, input) => saveThread(ctx, input) },
+    "thread.delete": { scope: "project", handler: (ctx, input) => deleteThread(ctx, input) },
+    "capacity_row.list": { scope: "project", handler: (ctx, input) => listCapacityRows(ctx, input) },
+    "capacity_row.save": { scope: "project", handler: (ctx, input) => saveCapacityRow(ctx, input) },
+    "capacity_row.delete": { scope: "project", handler: (ctx, input) => deleteCapacityRow(ctx, input) },
   };
 
   return {
@@ -485,6 +624,7 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
     },
     onDraftSaved(ctx, row) {
       const next: ChapterState = row.state === "planned" || row.state === "drafting" ? "drafting" : "drafted";
+      assertChapterTransition(row.state as ChapterState, next);
       stmt(ctx.db, "UPDATE author_documents SET state = ? WHERE id = ?;").run(next, row.id);
       syncChapterMemoryAndEntities(ctx, row.projectId, row.id, row.body ?? "");
       ctx.event(row.projectId, "chapter", "document.state", { documentId: row.id, state: next });
@@ -733,6 +873,16 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
     buildFrozenContext(ctx, row, input) {
       return buildFanqieFrozenContext(ctx, row, input, { readOnly: false });
     },
+    onCandidateCreated(ctx, row, candidateId, body) {
+      inspectCandidateHygiene(ctx, row.projectId, row.id, candidateId, body);
+    },
+    enrichRunSummaries(ctx, active, runs) {
+      return runs.map((run) => {
+        if (typeof run.candidateId !== "string" || !run.candidateId) return run;
+        const hygieneReport = loadLatestHygieneReport(ctx, active.id, run.candidateId);
+        return hygieneReport ? { ...run, hygieneReport } : run;
+      });
+    },
     runGeneration,
     actions,
     contributeSnapshot(ctx, projectId, active, chapterOrder) {
@@ -745,17 +895,32 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
         "SELECT COUNT(*) AS count FROM author_settings WHERE project_id = ? AND decision = 'pending';",
       ).get(projectId) as { count?: number } | undefined;
       const pendingProposalCount = (pendingAiRow?.count ?? 0) + (pendingSettingRow?.count ?? 0);
-      if (!active) return { pendingProposalCount };
+      const flavorContract = loadFlavorContract(ctx, projectId);
+      const voiceSamples = loadVoiceSamples(ctx, projectId);
+      const stockpile = getStockpileStats(ctx, projectId);
+      if (!active) return { pendingProposalCount, flavorContract, voiceSamples, stockpile };
       const page = settingsPage(ctx, projectId);
-      const planningId = sha256Text(JSON.stringify(ctx.planning(active.id)));
+      const planning = ctx.planning(active.id);
+      const planningId = sha256Text(JSON.stringify(planning));
       const outline = stmt(ctx.db, `
         SELECT id, new_plan_hash AS hash FROM author_outline_writes
         WHERE document_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1;
       `).get(active.id) as { id: string; hash: string } | undefined;
+      const latestHygiene = (active.body ?? "").trim()
+        ? inspectBodyHygiene(ctx, projectId, active.body ?? "", {
+            documentId: active.id,
+            revisionId: active.revisionId,
+            targetLength: typeof planning?.target === "number" ? planning.target : undefined,
+          })
+        : null;
       return {
         settings: page.entries, settingsCursor: page.cursor, pendingProposalCount, planningId,
         previousChapterVersions: chapterVersionOptions(ctx, active, chapterOrder),
         outlineWriteId: outline?.hash === planningId ? outline.id : null,
+        flavorContract,
+        voiceSamples,
+        stockpile,
+        latestHygiene,
       };
     },
     contributeSystemPrompt(ctx, projectId, active) {
@@ -807,6 +972,7 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
     },
     diagnoseForAgent(ctx, row, body) {
       const diag = diagnoseChapter(ctx, { ...row, body });
+      const hygiene = diag.hygiene;
       return {
         charCount: diag.aiSlop.charCount,
         compositeScore: diag.qualityV2?.compositeScore ?? null,
@@ -815,6 +981,9 @@ export function createFanqieModule(writeProjectExport?: ProjectBundleDiskWriter)
         endingHookScore: diag.qualityV2?.endingHookScore ?? null,
         povLeakCount: diag.qualityV2?.povLeakWarnings.length ?? 0,
         goldenThreeWarnings: diag.goldenThree.warnings,
+        hygieneHardCount: hygiene ? hygiene.mechanicalHard.length + hygiene.hard.length : 0,
+        hygieneVitalityCount: hygiene ? hygiene.vitality.length : 0,
+        hygieneBlocked: hygiene ? hygiene.blockedStrict : false,
       };
     },
     onAgentDraftRecorded(ctx, _row, techniqueIds, diagnosticsSummary) {

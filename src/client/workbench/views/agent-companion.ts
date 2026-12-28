@@ -111,8 +111,8 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
   onAgentHandoff((brief) => {
     activeHandoff = brief;
     handoffStatus = sessionId
-      ? "正在填入当前 DsH 会话…"
-      : "请在 DsH 对话的织章面板交办，或复制指令到已绑定作品的会话。";
+      ? "正在填入当前会话…"
+      : "请在对话侧栏的织章面板交办，或复制指令到已绑定作品的会话。";
     renderHandoffStrip();
     if (!sessionId || window.parent === window) return;
 
@@ -136,8 +136,11 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
         window.parent.postMessage({ type: "zhizhang:handoff", requestId, prompt: brief.prompt }, location.origin);
       });
       if (activeHandoff === brief) {
-        handoffStatus = accepted ? "已填入当前 DsH 会话，确认后发送。" : "当前输入框不可用，可复制指令。";
+        handoffStatus = accepted ? "已填入当前会话，确认后发送。" : "当前输入框不可用，可复制指令。";
         renderHandoffStrip();
+      }
+      if (accepted) {
+        await host.load();
       }
     });
   });
@@ -169,7 +172,7 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
     const header = el("div", { className: "agent-strip-head" });
     const info = el("div");
     info.append(
-      el("p", { className: "setting-title", text: "DsH Agent 已在共创模式下直写本章草稿" }),
+      el("p", { className: "setting-title", text: "写作助手已在共创模式下直写本章草稿" }),
       el("p", {
         className: "muted-copy",
         text: `${latest.summary || "已自动保留前序版本快照"} · 可随时对照差异或一键撤销回滚。`,
@@ -376,10 +379,10 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
 
     // 1. Per-book collaboration mode segmented switch
     const modeRow = el("div", { className: "agent-mode-row" });
-    modeRow.append(el("span", { className: "field-label", text: "本书 Agent 写入权限" }));
+    modeRow.append(el("span", { className: "field-label", text: "本书助手写入权限" }));
     const seg = el("div", { className: "segmented" });
     seg.setAttribute("role", "group");
-    seg.setAttribute("aria-label", "Agent 协作模式");
+    seg.setAttribute("aria-label", "协作模式");
 
     for (const [modeId, label] of [["cautious", "审慎模式"], ["co_create", "共创模式"]] as const) {
       const btn = createButton({
@@ -399,8 +402,8 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
             await host.load();
             host.notice(
               modeId === "co_create"
-                ? "已切换为「共创模式」：Agent 可直写未定稿草稿并保留版本快照一键回滚"
-                : "已切换为「审慎模式」：Agent 产出均落入候选区/提案箱等待作者审批",
+                ? "已切换为「共创模式」：助手可直写未定稿草稿并保留版本快照一键回滚"
+                : "已切换为「审慎模式」：助手产出均落入候选区等待作者采纳",
             );
           }),
       });
@@ -414,8 +417,8 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
         className: "muted-copy agent-mode-desc",
         text:
           currentMode === "co_create"
-            ? "未定稿章节允许 DsH Agent 直写草稿并自动留存快照；已定稿/已验收/锁定设定仍受硬规则保护。"
-            : "所有 DsH Agent 草稿、精修与设定均落入候选区/提案箱，由你对比 Diff 后采纳。",
+            ? "未定稿章节允许直写草稿并自动留存快照；已定稿与锁定设定仍受保护。"
+            : "所有草稿、精修与设定均落入候选区或提案箱，由你对照差异后采纳。",
       }),
     );
 
@@ -466,9 +469,10 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
     const promptDetails = document.createElement("details");
     promptDetails.className = "disclosure agent-prompt-drawer";
     const promptSummary = document.createElement("summary");
+    const approxChars = promptPreview ? Math.round(promptPreview.tokenEstimate * 1.4) : 0;
     promptSummary.textContent = promptPreview
-      ? `渐进披露系统提示（约 ${promptPreview.tokenEstimate} tokens）`
-      : "渐进披露系统提示（焦点与技法目录）";
+      ? `会话背景提示（约 ${approxChars} 字）`
+      : "会话背景提示（焦点与技法目录）";
 
     const toggleLabel = document.createElement("label");
     toggleLabel.className = "check";
@@ -486,14 +490,14 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
           documentId: active.id,
         });
         await host.load();
-        host.notice(toggleInput.checked ? "已开启 DsH 系统提示词渐进披露注入" : "已关闭本书 DsH 系统提示词注入");
+        host.notice(toggleInput.checked ? "已开启对话背景焦点注入" : "已关闭本书对话背景焦点注入");
       });
-    toggleLabel.append(toggleInput, document.createTextNode("向 DsH 对话注入当前焦点与技法目录"));
+    toggleLabel.append(toggleInput, document.createTextNode("向当前对话带入本作焦点与技法目录"));
 
     const previewActions = el("div", { className: "actions" });
     previewActions.append(
       createButton({
-        label: "预览注入内容",
+        label: "预览带入内容",
         variant: "secondary",
         size: "sm",
         onClick: () =>
@@ -514,7 +518,7 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
       promptDetails.append(
         el("pre", {
           className: "server-body-preview agent-prompt-preview",
-          text: promptPreview.enabled ? promptPreview.text : "（已关闭本书系统提示词注入）",
+          text: promptPreview.enabled ? promptPreview.text : "（已关闭本书对话背景带入）",
         }),
       );
     }
@@ -525,8 +529,8 @@ export function createAgentCompanion(options: AgentCompanionOptions) {
         tag: "section",
         variant: "elevated",
         padding: "sm",
-        eyebrow: "DsH AGENT 共创主引擎",
-        title: "交办对话 Agent 协同创作",
+        eyebrow: "写作助手协同",
+        title: "交办对话协同创作",
         body: bodyNodes,
         className: "agent-companion-card",
       }),

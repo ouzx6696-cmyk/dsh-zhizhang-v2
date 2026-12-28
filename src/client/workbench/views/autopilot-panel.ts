@@ -35,9 +35,11 @@ const REDLINE_LABELS: Readonly<Record<string, string>> = {
   interrupted: "执行已中断",
   locked_lore_conflict: "锁定设定冲突",
   pov_leak: "视角越权疑点",
-  quality_below_floor: "回改达上限仍低于质量底线",
+  hygiene_hard: "卫生 20 码硬伤拦截",
+  flavor_hard_clash: "风味契约硬穿帮拦截",
+  quality_below_floor: "回改达上限仍未达标",
   high_severity_review: "高危定性审稿警报",
-  budget_cap: "批次 Token 预算耗尽",
+  budget_cap: "批次用量预算耗尽",
   consecutive_errors: "连续异常中断",
   candidate_conflict: "章节版本冲突",
   chapter_gate_checkpoint: "逐章门控检查点",
@@ -263,7 +265,7 @@ export function createAutopilotPanel(
 
     const budgetField = createInput({
       kind: "number",
-      label: "批次 Token 预算上限",
+      label: "批次用量预算上限",
       name: "autopilotBudget",
       value: String(tokenBudget),
       min: "8000",
@@ -322,7 +324,7 @@ export function createAutopilotPanel(
                 : undefined,
             });
             if (res.batch) activeBatch = res.batch;
-            host.notice("已启动分级自治写作流水线（复用 L0+L1+L2 缓存前缀）");
+            host.notice("已启动分级自治写作流水线");
             await refreshBatches(false);
           }),
       }),
@@ -350,7 +352,7 @@ export function createAutopilotPanel(
       monitorBody.push(
         el("p", {
           className: "setting-title tabular",
-          text: `${statusText} · 第 ${currentPos}/${totalCh} 章 · 已耗 ${batch.tokensSpent.toLocaleString("zh-Hans")} / ${batch.tokenBudget.toLocaleString("zh-Hans")} token`,
+          text: `${statusText} · 第 ${currentPos}/${totalCh} 章 · 参考用量 ${batch.tokensSpent.toLocaleString("zh-Hans")} / ${batch.tokenBudget.toLocaleString("zh-Hans")}`,
         }),
       );
 
@@ -543,7 +545,7 @@ export function createAutopilotPanel(
                 : "";
           const cachePart =
             st.cacheHitRate !== null ? ` · 缓存命中 ${Math.round(st.cacheHitRate * 100)}%` : "";
-          const tokenPart = st.tokensUsed > 0 ? ` · ${st.tokensUsed} tok` : "";
+          const tokenPart = st.tokensUsed > 0 ? ` · 用量 ${st.tokensUsed.toLocaleString("zh-Hans")}` : "";
           logList.append(
             el("li", {
               className: "setting-meta",

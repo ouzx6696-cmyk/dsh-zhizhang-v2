@@ -1,14 +1,14 @@
 {
   "name": "@zhizhang/dsh-workbench",
-  "version": "3.3.0",
+  "version": "4.0.0",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "description": "Author-controlled Fanqie and Toutiao workbench for DeepSeek Harness",
   "type": "module",
   "engines": {
-    "node": ">=24.9.0",
+    "node": "^24.22.3 || >=26.13.1",
     "npm": ">=10.0.0",
-    "dsh": "0.2.2-rc.5"
+    "dsh": ">=0.3.0-rc.5 <0.3.1-0 || >=0.4.0-rc.1 <0.4.1-0"
   },
   "scripts": {
     "check": "tsc --project tsconfig.json --noEmit && tsc --project tsconfig.client.json --noEmit",
@@ -32,10 +32,13 @@
   "exports": {
     ".": "./dist/server/host/plugin.js",
     "./client": "./dist/client/dsh.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json",
     "./locale/*.json": "./src/bundle/locale/*.json"
   },
   "files": [
     "LICENSE",
+    "icon.svg",
     "dist",
     "src/client/workbench.html",
     "src/client/workbench.css",
@@ -61,7 +64,7 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/schemastery": "~3.19.0"
+    "@deepseek-ai/schemastery": ">=3.20.1 <4"
   },
   "bin": {
     "zhizhang-data": "./scripts/workspace-data.mjs"

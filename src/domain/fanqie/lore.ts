@@ -183,6 +183,10 @@ export function mergeFactVersion(
       ...(incoming.effectiveTo ? { effectiveTo: incoming.effectiveTo } : {}),
       knownFrom: { ...incoming.knownFrom },
       ...(normalizedAliases !== undefined ? { aliases: normalizedAliases } : {}),
+      ...(incoming.visibility !== undefined ? { visibility: incoming.visibility } : {}),
+      ...(incoming.contextMode !== undefined ? { contextMode: incoming.contextMode } : {}),
+      ...(incoming.tier !== undefined ? { tier: incoming.tier } : {}),
+      ...(incoming.retiredAtDocumentId !== undefined ? { retiredAtDocumentId: incoming.retiredAtDocumentId } : {}),
     };
   }
 
@@ -216,6 +220,12 @@ export function mergeFactVersion(
     mergedAliases = normalizeAliases([...(prev.aliases ?? []), ...(incoming.aliases ?? [])]);
   }
 
+  const visibility = incoming.visibility ?? prev.visibility;
+  const contextMode = incoming.contextMode ?? prev.contextMode;
+  const tier = incoming.tier ?? prev.tier;
+  const retiredAtDocumentId =
+    incoming.retiredAtDocumentId !== undefined ? incoming.retiredAtDocumentId : prev.retiredAtDocumentId;
+
   return {
     id: incoming.id,
     note: incoming.note.trim() ? incoming.note : prev.note,
@@ -226,6 +236,10 @@ export function mergeFactVersion(
     ...(effectiveTo ? { effectiveTo } : {}),
     knownFrom: mergedKnown,
     ...(mergedAliases !== undefined ? { aliases: mergedAliases } : {}),
+    ...(visibility !== undefined ? { visibility } : {}),
+    ...(contextMode !== undefined ? { contextMode } : {}),
+    ...(tier !== undefined ? { tier } : {}),
+    ...(retiredAtDocumentId !== undefined ? { retiredAtDocumentId } : {}),
   };
 }
 

@@ -1,7 +1,7 @@
 import { canonicalizeJsonKeys } from "../workflow/cache-layer.ts";
-import type { Disposer, HostAgent, HostToolRegistrar } from "./dsh-adapter.ts";
+import type { Disposer, HostAgent, HostToolRegistrar, HostToolRegistry } from "./dsh-adapter.ts";
 
-/** Maps application tools to DsH 0.2.2-rc.5 runtime definitions. */
+/** Maps application tools to DSH 0.3.0-rc.5 / 0.4.0-rc.1 runtime definitions. */
 export const DEFAULT_TOOL_TIMEOUT_MS = 30_000;
 const MAX_TOOL_NAME_LENGTH = 64;
 const MAX_TOOL_DESCRIPTION_LENGTH = 1024;
@@ -45,6 +45,8 @@ export interface AgentToolSpec {
   readonly readOnly: boolean;
   /** Internal safety flag — never leaked onto the upstream wire object. */
   readonly proposalOnly?: boolean;
+  /** Internal product-line scope ("core" or product id) — never leaked onto the upstream wire object. */
+  readonly product?: string;
   readonly timeoutMs?: number;
   readonly parameters: AgentToolParameterSchema;
   readonly outputSchema: Readonly<Record<string, unknown>>;
@@ -59,6 +61,7 @@ export interface HostToolRenderBlock {
 export interface HostToolDefinition {
   readonly name: string;
   readonly description: string;
+  readonly host: "independent";
   readonly readOnly: boolean;
   readonly timeoutMs: number;
   readonly parameters: AgentToolParameterSchema | FlatParameterSchemaSpec;
@@ -74,7 +77,106 @@ export interface HostToolDefinition {
 
 export interface HostToolAdapterOptions {
   readonly parameterFormat?: HostToolParameterFormat;
-  readonly when?: (context: { agent: HostAgent }) => boolean;
+  readonly when?: (context: { agent: HostAgent }, spec: AgentToolSpec) => boolean;
+}
+
+/**
+ * Scoped AgentToolRegistry compatible with DSH 0.3.0-rc.5 / 0.4.0-rc.1 `ctx.tools.include(registry)`.
+ * Filters exposed tools per agent (by WeakMap reference or fallback agent.id) so unbound sessions
+ * see zero tools and bound sessions only see tools for their active product line.
+ */
+export class ScopedAgentToolRegistry<TTool extends { readonly name: string } = HostToolDefinition>
+  implements HostToolRegistry<TTool>
+{
+  private readonly defs = new Map<string, TTool>();
+  private readonly byRef = new WeakMap<object, ReadonlySet<string>>();
+  private readonly byId = new Map<string, ReadonlySet<string>>();
+
+  register(tool: TTool): Disposer {
+    if (this.defs.has(tool.name)) {
+      throw new HostToolContractError(tool.name, "name", "duplicate-tool");
+    }
+    this.defs.set(tool.name, tool);
+    return () => {
+      this.defs.delete(tool.name);
+    };
+  }
+
+  has(name: string): boolean {
+    return this.defs.has(name);
+  }
+
+  size(): number {
+    return this.defs.size;
+  }
+
+  set(agent: HostAgent, names: readonly string[]): void {
+    const allowed = this.validateNames(names);
+    if (agent && typeof agent === "object") {
+      this.byRef.set(agent, allowed);
+    }
+    if (typeof agent?.id === "string" && agent.id) {
+      this.byId.set(agent.id, allowed);
+    }
+  }
+
+  setById(agentId: string, names: readonly string[]): void {
+    const allowed = this.validateNames(names);
+    if (agentId) {
+      this.byId.set(agentId, allowed);
+    }
+  }
+
+  clearById(agentId: string): void {
+    this.byId.delete(agentId);
+  }
+
+  private validateNames(names: readonly string[]): ReadonlySet<string> {
+    const next = new Set<string>();
+    for (const name of names) {
+      if (!this.defs.has(name)) {
+        throw new HostToolContractError(name, "name", "unregistered-tool");
+      }
+      next.add(name);
+    }
+    return next;
+  }
+
+  private resolveAllowed(scope?: unknown): ReadonlySet<string> | null {
+    if (!scope || typeof scope !== "object") return null;
+    const direct = this.byRef.get(scope);
+    if (direct) return direct;
+    const candidate = scope as { id?: unknown; agent?: { id?: unknown } };
+    if (candidate.agent && typeof candidate.agent === "object") {
+      const viaAgentRef = this.byRef.get(candidate.agent);
+      if (viaAgentRef) return viaAgentRef;
+    }
+    const id = typeof candidate.id === "string"
+      ? candidate.id
+      : typeof candidate.agent?.id === "string"
+        ? candidate.agent.id
+        : undefined;
+    return id ? (this.byId.get(id) ?? null) : null;
+  }
+
+  get(name: string, scope?: unknown): TTool | undefined {
+    const tool = this.defs.get(name);
+    if (!tool) return undefined;
+    if (scope === undefined) return tool;
+    const allowed = this.resolveAllowed(scope);
+    return allowed?.has(name) ? tool : undefined;
+  }
+
+  getAll(scope?: unknown): readonly TTool[] {
+    if (scope === undefined) return [...this.defs.values()];
+    const allowed = this.resolveAllowed(scope);
+    if (!allowed || allowed.size === 0) return [];
+    const list: TTool[] = [];
+    for (const [name, tool] of this.defs.entries()) {
+      if (allowed.has(name)) list.push(tool);
+    }
+    return list;
+  }
 }
 
 /** Builds `parameters` with the `additionalProperties: false` that upstream requires. */
@@ -173,7 +275,7 @@ function isJsonSchemaParameters(value: unknown): value is AgentToolParameterSche
 }
 
 /**
- * Replicates the upstream `tools.register` preconditions: a bad definition must
+ * Replicates the upstream tool contract preconditions: a bad definition must
  * fail loudly here (and in tests) instead of silently disabling the workbench.
  */
 export function assertHostToolDefinition(
@@ -189,6 +291,9 @@ export function assertHostToolDefinition(
   }
   if (tool.description.length > MAX_TOOL_DESCRIPTION_LENGTH) {
     throw new HostToolContractError(name, "description", "too-long");
+  }
+  if (tool.host !== "independent") {
+    throw new HostToolContractError(name, "host", "independent-required");
   }
   if (typeof tool.readOnly !== "boolean") {
     throw new HostToolContractError(name, "readOnly", "boolean-required");
@@ -239,6 +344,7 @@ export function toHostToolDefinition(
   const definition: HostToolDefinition = {
     name: spec.name,
     description: spec.description,
+    host: "independent",
     readOnly: spec.readOnly,
     timeoutMs: spec.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
     parameters: canonicalizeJsonKeys(rawParameters),
@@ -258,19 +364,50 @@ export function toHostToolDefinition(
 }
 
 /**
- * Registers every tool or none of them in deterministic lexicographical order
- * so DsH host tool prompt prefixes remain byte-stable across restarts.
+ * Registers every tool into a `ScopedAgentToolRegistry` in deterministic
+ * lexicographical order and mounts it on `registrar.include(registry)`.
+ */
+export function registerHostToolRegistry(
+  registrar: HostToolRegistrar<HostToolDefinition>,
+  specs: readonly AgentToolSpec[],
+  options?: HostToolAdapterOptions,
+): { readonly registry: ScopedAgentToolRegistry<HostToolDefinition>; readonly disposer: Disposer } {
+  if (typeof registrar.include !== "function") {
+    throw new HostToolContractError("<registry>", "registrar.include", "function-required");
+  }
+  const sortedSpecs = [...specs].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const registry = new ScopedAgentToolRegistry<HostToolDefinition>();
+  for (const spec of sortedSpecs) {
+    registry.register(toHostToolDefinition(spec, options));
+  }
+  const disposer = registrar.include(registry);
+  return { registry, disposer };
+}
+
+/**
+ * Legacy path: registers every tool or none of them in deterministic
+ * lexicographical order so DsH host tool prompt prefixes remain byte-stable.
  */
 export function registerHostTools(
   registrar: HostToolRegistrar<HostToolDefinition>,
   specs: readonly AgentToolSpec[],
   options?: HostToolAdapterOptions,
 ): Disposer[] {
+  if (typeof registrar.register !== "function") {
+    const mounted = registerHostToolRegistry(registrar, specs, options);
+    return [mounted.disposer];
+  }
   const sortedSpecs = [...specs].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   const disposers: Disposer[] = [];
   try {
     for (const spec of sortedSpecs) {
-      disposers.push(registrar.register(toHostToolDefinition(spec, options), options?.when ? { when: options.when } : undefined));
+      const when = options?.when;
+      disposers.push(
+        registrar.register(
+          toHostToolDefinition(spec, options),
+          when ? { when: (context) => when(context, spec) } : undefined,
+        ),
+      );
     }
   } catch (error) {
     for (const dispose of disposers.reverse()) void dispose();

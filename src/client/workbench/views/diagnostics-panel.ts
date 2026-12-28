@@ -1,7 +1,9 @@
 import type {
   AiProposalDto,
   ChapterDiagnosticsReportDto,
+  ChapterHygieneReportDto,
   ChapterObservationDto,
+  HygieneFindingDto,
   SlopConfigDto,
 } from "../../../contracts/workspace-dto.ts";
 import { el } from "../dom.ts";
@@ -11,21 +13,44 @@ import { createButton, createCard } from "../ui/primitives.ts";
 export interface DiagnosticsPanelOptions {
   readonly getProviderModel: () => { readonly provider: string; readonly model: string };
   readonly getRunDefaults: () => { readonly point: number; readonly tokenLimit: number };
+  readonly onLocateParagraph?: (paragraphText: string, lineIndex?: number | null) => void;
 }
 
 const DIMENSION_LABELS: Readonly<Record<string, string>> = {
   continuity: "连续性",
-  ooc: "人设 OOC",
+  ooc: "人设偏离",
   pacing: "节奏卡点",
   foreshadow: "伏笔照应",
   style: "文风语气",
-  ai_slop: "AI 味",
+  ai_slop: "套话与腔调",
+};
+
+const CARRIER_LABELS: Readonly<Record<string, string>> = {
+  mobile: "手机竖屏",
+  standard: "标准阅读",
+  wide: "宽屏长段",
+};
+
+const REGISTER_LABELS: Readonly<Record<string, string>> = {
+  plain: "白话现代",
+  translated: "译文质感",
+  balanced: "古白平衡",
+  archaic: "偏古雅",
+};
+
+const RHYTHM_LABELS: Readonly<Record<string, string>> = {
+  fast: "快爽",
+  steady: "稳推",
+  slow: "慢燃",
+  layered: "叠档",
 };
 
 /**
  * Fanqie chapter quality control & observation-driven revision panel:
- * offline Golden-3-chapters + AI-slop diagnostics, qualitative review proposals,
- * and checkbox-selected targeted revision runs.
+ * - Default tab: 20-code Hygiene baseline (Track 1 hard defects, Track 2 vitality,
+ *   clickable quote jumps, B81 fix tips, and rhythm telemetry).
+ * - Secondary tab: Reference scores (Golden-Three & composite, informational only)
+ *   plus qualitative review proposals and targeted revision runs.
  */
 export function createDiagnosticsPanel(
   container: HTMLElement,
@@ -34,6 +59,8 @@ export function createDiagnosticsPanel(
 ) {
   let activeDocId = "";
   let activeProjectId = "";
+  let activeTab: "hygiene" | "reference" = "hygiene";
+  let hygieneReport: ChapterHygieneReportDto | null = null;
   let report: ChapterDiagnosticsReportDto | null = null;
   let observations: readonly ChapterObservationDto[] = [];
   let pendingReviews: readonly AiProposalDto[] = [];
@@ -43,54 +70,82 @@ export function createDiagnosticsPanel(
   root.hidden = true;
   container.replaceChildren(root);
 
-  function paint(): void {
-    if (!activeDocId) {
-      root.hidden = true;
-      root.replaceChildren();
-      return;
+  function renderFindingCard(finding: HygieneFindingDto, kind: "hard" | "vitality"): HTMLElement {
+    const item = el("div", { className: `hygiene-finding ${kind === "hard" ? "is-hard" : "is-vitality"}` });
+    const head = el("div", { className: "hygiene-finding-head" });
+    const badgeText = kind === "hard" ? "硬伤" : "生命力提示";
+    const countUnit = finding.code === "chapter_short" || finding.code === "chapter_long" ? "字" : "处";
+    head.append(
+      el("span", { className: "hygiene-finding-badge", text: badgeText }),
+      el("strong", { className: "hygiene-finding-msg", text: finding.message }),
+    );
+    if (finding.count > 0) {
+      head.append(el("span", { className: "hygiene-finding-count tabular", text: `${finding.count} ${countUnit}` }));
     }
-    root.hidden = false;
-    root.replaceChildren();
+    item.append(head);
 
-    root.append(el("h3", { className: "sub-heading", text: "章节诊断与定性审稿观察" }));
+    if (finding.samples && finding.samples.length > 0) {
+      const quotesWrap = el("div", { className: "hygiene-quotes" });
+      for (const sample of finding.samples.slice(0, 4)) {
+        const quoteBtn = document.createElement("button");
+        quoteBtn.type = "button";
+        quoteBtn.className = "hygiene-quote-btn";
+        quoteBtn.textContent = `「${sample}」`;
+        quoteBtn.title = "点击定位到正文";
+        quoteBtn.onclick = () => options.onLocateParagraph?.(sample, null);
+        quotesWrap.append(quoteBtn);
+      }
+      item.append(quotesWrap);
+    }
+    if (finding.fixTip) {
+      item.append(el("p", { className: "setting-meta", text: `修法：${finding.fixTip}` }));
+    }
+    if (finding.keepBoundary) {
+      item.append(el("p", { className: "setting-meta", text: `保留边界：${finding.keepBoundary}` }));
+    }
+    return item;
+  }
 
+  function paintHygieneTab(): void {
     const toolbar = el("div", { className: "actions" });
     toolbar.append(
       createButton({
-        label: "离线体检",
+        label: "运行 20 码体检",
         variant: "secondary",
         size: "sm",
         onClick: () =>
           void host.perform(async () => {
-            report = await host.request<ChapterDiagnosticsReportDto>("chapter.diagnose", {
+            hygieneReport = await host.request<ChapterHygieneReportDto>("hygiene.check", {
               documentId: activeDocId,
+              strict: true,
+              strictFlavor: true,
             });
-            host.notice("已完成离线体检（零 Token）");
+            host.notice("已完成本章 20 码体检");
             paint();
           }),
       }),
       createButton({
-        label: "禁用/白名单",
-        variant: "secondary",
+        label: "破味词与豁免",
+        variant: "ghost",
         size: "sm",
         onClick: () =>
           void host.perform(async () => {
             if (!activeProjectId) return;
             const current = await host.request<SlopConfigDto>("slop.config.get", { projectId: activeProjectId });
             const customRaw = await host.modal.prompt({
-              title: "AI 味自定义禁用词（项目级）",
-              message: "输入本书额外的机械禁用词，每行或用逗号分隔。",
-              label: "自定义禁用词",
+              title: "本书破味禁用词",
+              message: "输入需要拦截的额外禁用词，每行或用逗号分隔。",
+              label: "禁用词",
               initialValue: current.customBanned.join("\n"),
-              confirmLabel: "下一步：白名单",
+              confirmLabel: "下一步：豁免词",
             });
             if (customRaw === null) return;
             const whiteRaw = await host.modal.prompt({
-              title: "AI 味豁免白名单（项目级）",
-              message: "输入允许保留不报警告的词汇或句式（例如主角口头禅）。",
-              label: "白名单词汇",
+              title: "豁免词（不报警告）",
+              message: "输入允许保留的词句或角色口头禅。",
+              label: "豁免词",
               initialValue: current.whitelist.join("\n"),
-              confirmLabel: "保存词库配置",
+              confirmLabel: "保存配置",
             });
             if (whiteRaw === null) return;
             const splitTerms = (raw: string) =>
@@ -100,16 +155,110 @@ export function createDiagnosticsPanel(
               customBanned: splitTerms(customRaw),
               whitelist: splitTerms(whiteRaw),
             });
-            host.notice("已更新本书 AI 味禁用词与白名单");
-            if (report) {
-              report = await host.request<ChapterDiagnosticsReportDto>("chapter.diagnose", { documentId: activeDocId });
-              paint();
-            }
+            host.notice("已更新本书破味词与豁免配置");
+            hygieneReport = await host.request<ChapterHygieneReportDto>("hygiene.check", {
+              documentId: activeDocId,
+              strict: true,
+              strictFlavor: true,
+            });
+            paint();
+          }),
+      }),
+    );
+    root.append(toolbar);
+
+    const hr = hygieneReport;
+    if (!hr) {
+      root.append(
+        el("p", {
+          className: "muted-copy",
+          text: "点击「运行 20 码体检」检查本章机械错漏、套话硬伤、风味穿帮与阅读节奏。",
+        }),
+      );
+      return;
+    }
+
+    const hardItems: HygieneFindingDto[] = [...hr.mechanicalHard, ...hr.hard];
+    const vitalityItems: HygieneFindingDto[] = [...hr.vitality, ...hr.mechanicalHints];
+    const isBlocked = hr.blockedStrict || hr.blockedStrictFlavor || hardItems.length > 0;
+
+    const banner = el("div", {
+      className: `hygiene-banner tabular ${isBlocked ? "is-blocked" : "is-pass"}`,
+    });
+    banner.append(
+      el("strong", { text: isBlocked ? "触发硬伤拦截" : "通过底线" }),
+      el("span", {
+        className: "setting-meta",
+        text: `硬伤 ${hardItems.length} · 生命力提示 ${vitalityItems.length} · 破味 ${hr.flavorHardCount}/${hr.flavorWatchCount} · 纯汉字 ${hr.hanCount.toLocaleString("zh-Hans")} / 番茄口径 ${hr.fanqieCount.toLocaleString("zh-Hans")}`,
+      }),
+    );
+    root.append(banner);
+
+    if (hardItems.length > 0) {
+      root.append(el("p", { className: "setting-title", text: `轨一 · 硬伤与机械错漏（${hardItems.length}）` }));
+      for (const finding of hardItems) {
+        root.append(renderFindingCard(finding, "hard"));
+      }
+    }
+
+    if (vitalityItems.length > 0) {
+      root.append(el("p", { className: "setting-title", text: `轨二 · 生命力与可读性提示（${vitalityItems.length}）` }));
+      for (const finding of vitalityItems) {
+        root.append(renderFindingCard(finding, "vitality"));
+      }
+    }
+
+    if (hardItems.length === 0 && vitalityItems.length === 0) {
+      root.append(el("p", { className: "muted-copy", text: "本章未发现硬伤与生命力告警，保持顺读体感即可。" }));
+    }
+
+    const r = hr.rhythm;
+    const rhythmGrid = el("div", { className: "hygiene-rhythm-grid tabular" });
+    const metrics: readonly [string, string][] = [
+      ["载体 / 语域 / 节奏", `${CARRIER_LABELS[r.carrier] ?? r.carrier} · ${REGISTER_LABELS[r.register] ?? r.register} · ${RHYTHM_LABELS[r.rhythm] ?? r.rhythm}`],
+      ["段数 / 段均字数", `${r.paragraphCount} 段 · ${r.avgParagraphChars.toFixed(1)} 字`],
+      ["对话交互占比", `${(r.dialogueParagraphRatio * 100).toFixed(0)}%`],
+      ["的了着 / 千字", `${r.colloquialPerK.toFixed(1)}`],
+      ["半文言 / 万字", `${r.semiClassicalPer10k.toFixed(1)}`],
+      ["叙句均长 / 裸短句", `${r.avgNarrativeSentenceChars.toFixed(1)} 字 · ${(r.bareShortSentenceRatio * 100).toFixed(0)}%`],
+    ];
+    for (const [label, value] of metrics) {
+      const cell = el("div", { className: "quality-v2-metric" });
+      cell.append(
+        el("span", { className: "quality-v2-label", text: label }),
+        el("strong", { className: "quality-v2-value", text: value }),
+      );
+      rhythmGrid.append(cell);
+    }
+    root.append(rhythmGrid);
+  }
+
+  function paintReferenceTab(): void {
+    root.append(
+      el("p", {
+        className: "muted-copy",
+        text: "参考评分（仅作提示，不阻断发布）；最终好坏以实读与 20 码底线为准。",
+      }),
+    );
+
+    const toolbar = el("div", { className: "actions" });
+    toolbar.append(
+      createButton({
+        label: "计算参考评分",
+        variant: "secondary",
+        size: "sm",
+        onClick: () =>
+          void host.perform(async () => {
+            report = await host.request<ChapterDiagnosticsReportDto>("chapter.diagnose", {
+              documentId: activeDocId,
+            });
+            host.notice("已完成章节体检");
+            paint();
           }),
       }),
       createButton({
         label: "AI 定性审稿",
-        variant: "primary",
+        variant: "secondary",
         size: "sm",
         onClick: () =>
           void host.perform(async () => {
@@ -121,7 +270,7 @@ export function createDiagnosticsPanel(
               provider,
               model,
             });
-            host.notice("已提交定性审稿提案，请在下方或收件箱确认录入");
+            host.notice("已提交定性审稿提案，请在下方或待决收件箱确认录入");
             await refreshForDocument(activeDocId, activeProjectId);
           }),
       }),
@@ -144,11 +293,11 @@ export function createDiagnosticsPanel(
           );
           grid.append(item);
         };
-        addMetric("综合离线分", `${q2.compositeScore} / 100`, q2.compositeScore < 72);
+        addMetric("参考综合分", `${q2.compositeScore} / 100`, false);
         addMetric(
           "章末钩子",
-          `${q2.endingHookScore} · ${q2.endingHookStatus === "pass" ? "达标" : "偏弱"}`,
-          q2.endingHookStatus !== "pass",
+          `${q2.endingHookScore} · ${q2.endingHookStatus === "pass" ? "偏强" : "偏平"}`,
+          false,
         );
         addMetric("段首复读", `${q2.paragraphLeadRepetitions.length} 组`, q2.paragraphLeadRepetitions.length > 0);
         addMetric("跨章复读", `${q2.crossChapterEchoes.length} 词`, q2.crossChapterEchoes.length > 0);
@@ -156,7 +305,7 @@ export function createDiagnosticsPanel(
         scoreBody.push(grid);
 
         if (q2.endingHookSummary) {
-          scoreBody.push(el("p", { className: "setting-meta", text: `章末钩子评注：${q2.endingHookSummary}` }));
+          scoreBody.push(el("p", { className: "setting-meta", text: `章末评注：${q2.endingHookSummary}` }));
         }
         if (q2.paragraphLeadRepetitions.length > 0) {
           const leadText = q2.paragraphLeadRepetitions
@@ -174,12 +323,19 @@ export function createDiagnosticsPanel(
         }
         if (q2.povLeakWarnings.length > 0) {
           for (const leak of q2.povLeakWarnings.slice(0, 3)) {
-            scoreBody.push(
-              el("p", {
-                className: "status-warning",
-                text: `视角越权疑点（第 ${leak.paragraphIndex} 段 · ${leak.entityName} / 命中「${leak.matchedTerm}」）：${leak.excerpt}`,
-              }),
+            const p = el("p", { className: "status-warning" });
+            p.append(
+              document.createTextNode(
+                `视角越权疑点（第 ${leak.paragraphIndex} 段 · ${leak.entityName} / 命中「${leak.matchedTerm}」）：`,
+              ),
             );
+            const jump = document.createElement("button");
+            jump.type = "button";
+            jump.className = "hygiene-quote-btn";
+            jump.textContent = leak.excerpt;
+            jump.onclick = () => options.onLocateParagraph?.(leak.excerpt, leak.paragraphIndex);
+            p.append(jump);
+            scoreBody.push(p);
           }
         }
       }
@@ -187,26 +343,16 @@ export function createDiagnosticsPanel(
         scoreBody.push(
           el("p", {
             className: "setting-title tabular",
-            text: `黄金三章离线总分：${report.goldenThree.overallScore} / 100`,
+            text: `黄金三章参考分：${report.goldenThree.overallScore} / 100（仅供参考）`,
           }),
           el("p", {
             className: "setting-meta tabular",
             text: report.goldenThree.dimensions
-              .map((d) => `${d.label}:${d.score}(${d.status === "pass" ? "达标" : "需关注"})`)
+              .map((d) => `${d.label}:${d.score}`)
               .join(" · "),
           }),
         );
       }
-      scoreBody.push(
-        el("p", {
-          className: report.aiSlop.severity === "clean" ? "setting-meta tabular" : "status-warning tabular",
-          text: `AI 味密度：${report.aiSlop.densityPer1000Chars} 次/千字（共命中 ${report.aiSlop.totalHits} 处）${
-            report.aiSlop.topPhrases.length > 0
-              ? ` · 高频：${report.aiSlop.topPhrases.slice(0, 4).map((p) => `${p.phrase}×${p.count}`).join("、")}`
-              : ""
-          }`,
-        }),
-      );
       root.append(
         createCard({
           tag: "div",
@@ -231,7 +377,7 @@ export function createDiagnosticsPanel(
             body: el("p", { className: "setting-meta", text: `待确认审稿提案：${countHint}` }),
             footer: createButton({
               label: "确认录入观察",
-              variant: "primary",
+              variant: "secondary",
               size: "sm",
               onClick: () =>
                 void host.perform(async () => {
@@ -258,13 +404,20 @@ export function createDiagnosticsPanel(
           if (cb.checked) selectedIds.add(obs.id);
           else selectedIds.delete(obs.id);
         };
+        const roleTag =
+          obs.role === "primary" ? "首要问题 · " : obs.role === "keep" ? "建议保留 · " : "";
         head.append(
           cb,
-          document.createTextNode(` [${DIMENSION_LABELS[obs.dimension] ?? obs.dimension} · ${obs.severity}]`),
+          document.createTextNode(` ${roleTag}[${DIMENSION_LABELS[obs.dimension] ?? obs.dimension}]`),
         );
         obsBody.push(head);
         if (obs.quote) {
-          obsBody.push(el("p", { className: "setting-meta", text: `摘句：「${obs.quote}」` }));
+          const quoteBtn = document.createElement("button");
+          quoteBtn.type = "button";
+          quoteBtn.className = "hygiene-quote-btn";
+          quoteBtn.textContent = `摘句：「${obs.quote}」`;
+          quoteBtn.onclick = () => options.onLocateParagraph?.(obs.quote, null);
+          obsBody.push(quoteBtn);
         }
         obsBody.push(el("p", { text: obs.suggestion }));
 
@@ -273,7 +426,7 @@ export function createDiagnosticsPanel(
           rowActions.append(
             createButton({
               label,
-              variant: "secondary",
+              variant: "ghost",
               size: "sm",
               onClick: () =>
                 void host.perform(async () => {
@@ -299,7 +452,7 @@ export function createDiagnosticsPanel(
       root.append(
         createButton({
           label: "按勾选条目定向修稿",
-          variant: "primary",
+          variant: "secondary",
           size: "sm",
           onClick: () =>
             void host.perform(async () => {
@@ -312,7 +465,7 @@ export function createDiagnosticsPanel(
                 "run.start",
                 {
                   observationIds: ids,
-                  instruction: `仅针对勾选的 ${ids.length} 条审稿观察做外科手术式局部精修，尽量保留原章其余段落`,
+                  instruction: `仅针对勾选的 ${ids.length} 条审稿观察做局部微创精修，保留原章其余段落`,
                   point: defaults.point,
                   tokenLimit: defaults.tokenLimit,
                 },
@@ -322,6 +475,45 @@ export function createDiagnosticsPanel(
             }),
         }),
       );
+    }
+  }
+
+  function paint(): void {
+    if (!activeDocId) {
+      root.hidden = true;
+      root.replaceChildren();
+      return;
+    }
+    root.hidden = false;
+    root.replaceChildren();
+
+    const header = el("div", { className: "diag-tab-bar" });
+    const tabs = el("div", { className: "segmented" });
+    for (const [id, label] of [
+      ["hygiene", "卫生 20 码"],
+      ["reference", "参考评分与审稿"],
+    ] as const) {
+      tabs.append(
+        createButton({
+          label,
+          variant: "ghost",
+          size: "sm",
+          active: activeTab === id,
+          selected: activeTab === id,
+          onClick: () => {
+            activeTab = id;
+            paint();
+          },
+        }),
+      );
+    }
+    header.append(tabs);
+    root.append(header);
+
+    if (activeTab === "hygiene") {
+      paintHygieneTab();
+    } else {
+      paintReferenceTab();
     }
   }
 
@@ -335,7 +527,12 @@ export function createDiagnosticsPanel(
     activeProjectId = projectId;
     if (switchedDoc) {
       report = null;
+      hygieneReport = null;
       selectedIds.clear();
+    }
+    const snapHygiene = host.getState().snapshot.latestHygiene;
+    if (snapHygiene && !hygieneReport) {
+      hygieneReport = snapHygiene;
     }
     try {
       const [obsList, props] = await Promise.all([
@@ -369,6 +566,7 @@ export function createDiagnosticsPanel(
   function clear(): void {
     activeDocId = "";
     activeProjectId = "";
+    hygieneReport = null;
     report = null;
     observations = [];
     pendingReviews = [];

@@ -12,12 +12,19 @@ import {
   withTempDir,
 } from "../support/harness.mjs";
 
-test("applyParagraphPatches updates only targeted 1-based paragraphs and validates bounds", () => {
+test("applyParagraphPatches updates only targeted 1-based paragraphs (blank-line & single-newline) and validates bounds", () => {
   const original = "第一段原始文本。\n\n第二段原始文本。\n\n第三段原始文本。";
   const patched = applyParagraphPatches(original, [
     { paragraphIndex: 2, replacement: "第二段已由 Agent 局部精修。" },
   ]);
   assert.equal(patched, "第一段原始文本。\n\n第二段已由 Agent 局部精修。\n\n第三段原始文本。");
+
+  // U01: Fanqie single-newline paragraph convention must patch only paragraph 2 and never overwrite the entire chapter
+  const singleNewline = "第一段。\n第二段。\n第三段。";
+  const patchedSingle = applyParagraphPatches(singleNewline, [
+    { paragraphIndex: 2, replacement: "第二段已精修。" },
+  ]);
+  assert.equal(patchedSingle, "第一段。\n第二段已精修。\n第三段。");
 
   assertThrowsContract(
     () => applyParagraphPatches(original, [{ paragraphIndex: 4, replacement: "越界" }]),
@@ -107,8 +114,8 @@ test("progressive-disclosure systemPrompt, focus sync, and Skill catalog -> load
       });
       assert.ok(mount.id);
 
-      // Progressive disclosure check: systemPrompt lists the skill index, NOT full executionSteps
-      const renderedPrompt = await promptReg.renderAll({ agent: { id: "draft-session" } });
+      // Progressive disclosure check: systemPrompt supports DSH 0.3/0.4 ctx.session.id (H5) and legacy ctx.agent.id
+      const renderedPrompt = await promptReg.renderAll({ session: { id: "draft-session" } });
       assert.match(renderedPrompt, /雪夜孤舟/);
       assert.match(renderedPrompt, /第一章 断缆/);
       assert.match(renderedPrompt, /审慎模式/);

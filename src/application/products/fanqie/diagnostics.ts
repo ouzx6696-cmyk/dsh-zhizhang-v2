@@ -24,11 +24,13 @@ import {
   type WorkspaceContext,
 } from "../../context.ts";
 import { loadProjectControls } from "./controls.ts";
+import { inspectBodyHygiene } from "./hygiene-service.ts";
 import { approvedFacts, assertFanqieProject } from "./shared.ts";
 
 const VALID_DIMENSIONS = new Set<string>(OBSERVATION_DIMENSIONS);
 const VALID_SEVERITIES = new Set(["info", "warning", "error"]);
 const VALID_STATUSES = new Set<ObservationStatus>(["open", "addressed", "dismissed"]);
+const VALID_ROLES = new Set(["primary", "keep", "minor"]);
 
 function normalizeStringList(raw: unknown, field: string): string[] {
   if (raw === undefined || raw === null) return [];
@@ -131,7 +133,7 @@ export function diagnoseChapter(ctx: WorkspaceContext, row: DocumentRow): Chapte
       }
     }
 
-    return diagnoseChapterOffline(row.id, row.body ?? "", {
+    const report = diagnoseChapterOffline(row.id, row.body ?? "", {
       chapterIndex,
       targetLength,
       pacingTier: controls.pacingTier,
@@ -142,6 +144,12 @@ export function diagnoseChapter(ctx: WorkspaceContext, row: DocumentRow): Chapte
       hiddenFacts,
       viewpoint,
     });
+    const hygiene = inspectBodyHygiene(ctx, row.projectId, row.body ?? "", {
+      documentId: row.id,
+      revisionId: row.revisionId,
+      targetLength,
+    });
+    return { ...report, hygiene };
   });
 }
 
@@ -164,14 +172,17 @@ export function insertObservationsBatch(
       : "warning";
     const quote = typeof item.quote === "string" ? item.quote.trim() : "";
     const suggestion = text(item, "suggestion").trim();
+    const role = typeof item.role === "string" && VALID_ROLES.has(item.role)
+      ? (item.role as "primary" | "keep" | "minor")
+      : "minor";
     const id = randomUUID();
     stmt(ctx.db, `
       INSERT INTO author_chapter_observations (
-        id, project_id, document_id, revision_id, dimension, severity,
+        id, project_id, document_id, revision_id, dimension, severity, role,
         quote, suggestion, status, source, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?);
-    `).run(id, projectId, documentId, revisionId, dim, severity, quote, suggestion, source, now, now);
-    ctx.event(projectId, "evidence", "observation.created", { id, documentId, dimension: dim });
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?);
+    `).run(id, projectId, documentId, revisionId, dim, severity, role, quote, suggestion, source, now, now);
+    ctx.event(projectId, "evidence", "observation.created", { id, documentId, dimension: dim, role });
     created.push({
       id,
       projectId,
@@ -179,6 +190,7 @@ export function insertObservationsBatch(
       revisionId,
       dimension: dim,
       severity,
+      role,
       quote,
       suggestion,
       status: "open",
@@ -199,10 +211,10 @@ export function listObservations(ctx: WorkspaceContext, row: DocumentRow, input:
   return ctx.read(() => {
     const sql = status
       ? `SELECT id, project_id AS projectId, document_id AS documentId, revision_id AS revisionId,
-           dimension, severity, quote, suggestion, status, source, created_at AS createdAt, updated_at AS updatedAt
+           dimension, severity, role, quote, suggestion, status, source, created_at AS createdAt, updated_at AS updatedAt
          FROM author_chapter_observations WHERE document_id = ? AND status = ? ORDER BY created_at DESC;`
       : `SELECT id, project_id AS projectId, document_id AS documentId, revision_id AS revisionId,
-           dimension, severity, quote, suggestion, status, source, created_at AS createdAt, updated_at AS updatedAt
+           dimension, severity, role, quote, suggestion, status, source, created_at AS createdAt, updated_at AS updatedAt
          FROM author_chapter_observations WHERE document_id = ? ORDER BY created_at DESC;`;
     return (status
       ? stmt(ctx.db, sql).all(row.id, status)
@@ -228,21 +240,24 @@ export function updateObservation(ctx: WorkspaceContext, input: Input): ChapterO
     const existing = requiredRow<ChapterObservationDto>(
       stmt(ctx.db, `
         SELECT id, project_id AS projectId, document_id AS documentId, revision_id AS revisionId,
-          dimension, severity, quote, suggestion, status, source, created_at AS createdAt, updated_at AS updatedAt
+          dimension, severity, role, quote, suggestion, status, source, created_at AS createdAt, updated_at AS updatedAt
         FROM author_chapter_observations WHERE id = ?;
       `).get(observationId),
       "observation",
       observationId,
     );
     const suggestion = input.suggestion !== undefined ? text(input, "suggestion").trim() : existing.suggestion;
+    const role = typeof input.role === "string" && VALID_ROLES.has(input.role)
+      ? (input.role as "primary" | "keep" | "minor")
+      : (existing.role ?? "minor");
     const now = Date.now();
-    stmt(ctx.db, "UPDATE author_chapter_observations SET status = ?, suggestion = ?, updated_at = ? WHERE id = ?;")
-      .run(status, suggestion, now, observationId);
+    stmt(ctx.db, "UPDATE author_chapter_observations SET status = ?, suggestion = ?, role = ?, updated_at = ? WHERE id = ?;")
+      .run(status, suggestion, role, now, observationId);
     ctx.event(existing.projectId, "evidence", "observation.updated", {
       id: observationId,
       documentId: existing.documentId,
       status,
     });
-    return { ...existing, status, suggestion, updatedAt: now };
+    return { ...existing, status, suggestion, role, updatedAt: now };
   });
 }

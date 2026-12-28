@@ -10,6 +10,7 @@ import type {
   SkillIndexEntryDto,
   WorkspaceFocusDto,
 } from "../contracts/workspace-dto.ts";
+import { splitChapterParagraphs } from "../domain/shared/index.ts";
 import { stmt } from "../storage/index.ts";
 import {
   countNonWhitespace,
@@ -348,8 +349,10 @@ export function listAgentWrites(ctx: WorkspaceContext, input: Input): AgentDraft
 }
 
 /**
- * Pure surgical paragraph patching: replaces only the specified 1-based paragraph
- * indices while keeping all untouched paragraphs verbatim.
+ * Pure surgical paragraph patching (U01): uses the unified single source of
+ * truth (`splitChapterParagraphs`, where every non-empty line is a 1-based
+ * paragraph) and splices UTF-16 spans so single-newline (`\n`), CRLF (`\r\n`),
+ * and blank-line (`\n\n`) separators between untouched paragraphs stay verbatim.
  */
 export function applyParagraphPatches(
   originalBody: string,
@@ -358,11 +361,9 @@ export function applyParagraphPatches(
   if (!Array.isArray(patches) || patches.length === 0) {
     invalid("patches", "non-empty-array-required");
   }
-  const fragments = originalBody.trim().length === 0 ? [""] : originalBody.split(/(\r?\n\s*\r?\n)/u);
-  const paragraphs = fragments.filter((_, index) => index % 2 === 0);
+  const spans = splitChapterParagraphs(originalBody);
 
-  const seen = new Set<number>();
-  const next = [...paragraphs];
+  const byIndex = new Map<number, string>();
   for (const patch of patches) {
     if (!patch || typeof patch !== "object") invalid("patches", "patch-object-required");
     const idx = patch.paragraphIndex;
@@ -372,19 +373,33 @@ export function applyParagraphPatches(
     if (typeof patch.replacement !== "string") {
       invalid("patches", "string-replacement-required");
     }
-    if (seen.has(idx)) invalid("patches", "duplicate-paragraphIndex");
-    seen.add(idx);
+    if (byIndex.has(idx)) invalid("patches", "duplicate-paragraphIndex");
 
-    if (paragraphs.length === 0 && idx === 1) {
-      next[0] = patch.replacement.trim();
+    if (spans.length === 0 && idx === 1) {
+      byIndex.set(idx, patch.replacement.trim());
       continue;
     }
-    if (idx > paragraphs.length) {
-      invalid("patches", `paragraphIndex-out-of-range:${idx}/${paragraphs.length}`);
+    if (idx > spans.length) {
+      invalid("patches", `paragraphIndex-out-of-range:${idx}/${spans.length}`);
     }
-    next[idx - 1] = patch.replacement.trim();
+    byIndex.set(idx, patch.replacement.trim());
   }
-  const joined = fragments.map((part, index) => index % 2 === 0 ? next[index / 2] : part).join("");
+
+  if (spans.length === 0) {
+    const only = byIndex.get(1) ?? "";
+    if (!only.trim()) invalid("patches", "resulting-body-empty");
+    return only;
+  }
+
+  let cursor = 0;
+  let joined = "";
+  for (const span of spans) {
+    joined += originalBody.slice(cursor, span.start);
+    const replacement = byIndex.get(span.index);
+    joined += replacement !== undefined ? replacement : span.text;
+    cursor = span.end;
+  }
+  joined += originalBody.slice(cursor);
   if (!joined.trim()) invalid("patches", "resulting-body-empty");
   return joined;
 }

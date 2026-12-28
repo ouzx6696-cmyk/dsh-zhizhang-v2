@@ -7,8 +7,13 @@ import { stmt } from "../../../storage/index.ts";
 import { normalizeCacheText, sha256Prefix } from "../../../workflow/cache-layer.ts";
 import { estimateTokenCount } from "../../../workflow/writing-budget.ts";
 import { count, text, type DocumentRow, type Input, type WorkspaceContext } from "../../context.ts";
-import { normalizeContextTuning } from "../../../domain/fanqie/index.ts";
+import {
+  formatFlavorCoreForL1,
+  normalizeContextTuning,
+  sanitizeLoreCardForWriter,
+} from "../../../domain/fanqie/index.ts";
 import { loadProjectControls } from "./controls.ts";
+import { loadFlavorContract, loadVoiceSamples, toDomainFlavorContract } from "./flavor-service.ts";
 import { queryDeconstructions, queryTechniques } from "./library-crud.ts";
 import { assertFanqieProject } from "./shared.ts";
 
@@ -194,32 +199,54 @@ export function compileBookBibleL1(
     let note = "";
     let source = "";
     try {
-      const parsed = JSON.parse(row.value) as { note?: string; source?: string };
+      const parsed = JSON.parse(row.value) as {
+        note?: string;
+        source?: string;
+        visibility?: string;
+        contextMode?: string;
+      };
+      if (parsed.visibility === "backstage" || parsed.contextMode === "never") {
+        continue;
+      }
       note = typeof parsed.note === "string" ? parsed.note.trim() : "";
       source = typeof parsed.source === "string" ? parsed.source.trim() : "";
     } catch {
       continue;
     }
     if (!note) continue;
+    const sanitized = sanitizeLoreCardForWriter(note, Number.MAX_SAFE_INTEGER).text.trim();
+    if (!sanitized) continue;
     if (row.category === "agreement") {
-      agreements.push(`- [${row.factId}] ${note}`);
+      agreements.push(`- [${row.factId}] ${sanitized}`);
     } else {
       const tag = row.locked ? `${row.factId}|锁定` : row.factId;
       const prefix = row.entityName ? `${row.entityName}：` : "";
       const suffix = source ? `（来源：${source}）` : "";
-      worldLore.push(`- [${tag}] (${row.category}) ${prefix}${note}${suffix}`);
+      worldLore.push(`- [${tag}] (${row.category}) ${prefix}${sanitized}${suffix}`);
     }
   }
 
+  const flavorDto = loadFlavorContract(ctx, projectId);
+  const voiceSamples = loadVoiceSamples(ctx, projectId);
+  const flavorCore = formatFlavorCoreForL1(toDomainFlavorContract(flavorDto), voiceSamples.length > 0);
   const { techniques, deconstructions } = loadProjectScopedMounts(ctx, projectId);
   const techText = formatProjectTechniquesForL1(techniques);
   const deconstructText = formatProjectDeconstructionsForL1(deconstructions);
 
   const sections: string[] = [
-    "### 【L1 全书冻结设定圣经】\n注：以下为全书客观设定圣经；实际叙事时，任何视角人物仅可获知文末【L3 视角知情边界】中允许的信息。",
+    "### 【L1 全书冻结设定圣经】\n注：以下仅含公开设定与书籍常量（后台底牌已隔离）；实际叙事时，任何视角人物仅可获知文末【L3 视角知情边界】中允许的信息。",
   ];
   if (controls.authorIntent.trim()) {
     sections.push(`#### 全书指南针（创作意图与禁区）\n${controls.authorIntent.trim()}`);
+  }
+  if ((controls.lockedBoundaries ?? "").trim()) {
+    sections.push(`#### 锁定边界\n${(controls.lockedBoundaries ?? "").trim()}`);
+  }
+  if ((controls.worldScale ?? "").trim()) {
+    sections.push(`#### 世界刻度\n${(controls.worldScale ?? "").trim()}`);
+  }
+  if (flavorCore) {
+    sections.push(`#### 风味契约核心\n${flavorCore}`);
   }
   if (agreements.length > 0) {
     sections.push(`#### 全书创作约定\n${agreements.join("\n")}`);
@@ -271,11 +298,19 @@ function buildPendingDelta(
 
   for (const row of newerLore) {
     try {
-      const parsed = JSON.parse(row.value) as { note?: string; source?: string };
+      const parsed = JSON.parse(row.value) as {
+        note?: string;
+        source?: string;
+        visibility?: string;
+        contextMode?: string;
+      };
+      if (parsed.visibility === "backstage" || parsed.contextMode === "never") continue;
       const note = typeof parsed.note === "string" ? parsed.note.trim() : "";
       if (!note) continue;
+      const sanitized = sanitizeLoreCardForWriter(note, Number.MAX_SAFE_INTEGER).text.trim();
+      if (!sanitized) continue;
       const prefix = row.entityName ? `${row.entityName}：` : "";
-      deltaLines.push(`- [新增设定 ${row.factId}] (${row.category}) ${prefix}${note}`);
+      deltaLines.push(`- [新增设定 ${row.factId}] (${row.category}) ${prefix}${sanitized}`);
     } catch {
       // Ignore malformed row.
     }
@@ -463,6 +498,28 @@ export function buildVolumeMilestoneL2(
   const effectiveIdx = currentIdx >= 0 ? currentIdx : order.length;
   const archivedLimit = Math.floor(effectiveIdx / chunkSize) * chunkSize;
 
+  const docLocations = stmt(ctx.db, `
+    SELECT id, volume_id AS volumeId, act_id AS actId
+    FROM author_documents
+    WHERE project_id = ?;
+  `).all(projectId) as readonly { id: string; volumeId: string | null; actId: string | null }[];
+  const orderIdxById = new Map<string, number>();
+  order.forEach((id, idx) => orderIdxById.set(id, idx));
+  const maxIdxByVol = new Map<string, number>();
+  const maxIdxByAct = new Map<string, number>();
+  for (const doc of docLocations) {
+    const idx = orderIdxById.get(doc.id);
+    if (idx === undefined) continue;
+    if (doc.volumeId) {
+      const prev = maxIdxByVol.get(doc.volumeId);
+      if (prev === undefined || idx > prev) maxIdxByVol.set(doc.volumeId, idx);
+    }
+    if (doc.actId) {
+      const prev = maxIdxByAct.get(doc.actId);
+      if (prev === undefined || idx > prev) maxIdxByAct.set(doc.actId, idx);
+    }
+  }
+
   const volumes = stmt(ctx.db, `
     SELECT id, title, goal, summary
     FROM author_volumes
@@ -471,7 +528,8 @@ export function buildVolumeMilestoneL2(
   `).all(projectId) as readonly { id: string; title: string; goal: string; summary: string }[];
 
   const acts = stmt(ctx.db, `
-    SELECT a.id, a.volume_id AS volumeId, a.title, a.summary, a.arc_summary AS arcSummary
+    SELECT a.id, a.volume_id AS volumeId, a.title, a.summary, a.arc_summary AS arcSummary,
+      a.summary_through_document_id AS summaryThroughDocumentId
     FROM author_acts a
     JOIN author_volumes v ON v.id = a.volume_id
     WHERE a.project_id = ?
@@ -482,16 +540,29 @@ export function buildVolumeMilestoneL2(
     title: string;
     summary: string;
     arcSummary: string;
+    summaryThroughDocumentId: string | null;
   }[];
 
   const volumeLines: string[] = [];
   for (const vol of volumes) {
     const summary = vol.summary.trim();
-    if (summary) volumeLines.push(`- [卷] 《${vol.title}》：${summary}`);
+    if (!summary) continue;
+    if (row) {
+      const volMax = maxIdxByVol.get(vol.id);
+      if (volMax === undefined || volMax >= effectiveIdx) continue;
+    }
+    volumeLines.push(`- [卷] 《${vol.title}》：${summary}`);
   }
   for (const act of acts) {
     const summary = (act.arcSummary || act.summary).trim();
-    if (summary) volumeLines.push(`- [幕] 《${act.title}》：${summary}`);
+    if (!summary) continue;
+    if (row) {
+      if (row.actId && act.id === row.actId) continue;
+      const throughIdx = act.summaryThroughDocumentId ? orderIdxById.get(act.summaryThroughDocumentId) : undefined;
+      const actMax = throughIdx !== undefined ? throughIdx : maxIdxByAct.get(act.id);
+      if (actMax === undefined || actMax >= effectiveIdx) continue;
+    }
+    volumeLines.push(`- [幕] 《${act.title}》：${summary}`);
   }
 
   const milestoneBlocks: string[] = [];

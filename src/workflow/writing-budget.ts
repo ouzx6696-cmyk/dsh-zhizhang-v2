@@ -23,6 +23,8 @@ export {
   CHAPTER_REVIEW_SYSTEM,
   ARC_PLAN_SYSTEM,
   SELECTION_REWRITE_SYSTEM,
+  buildFanqieBriefing,
+  buildFanqieWritingDirective,
 } from "./prompts/index.ts";
 
 export {

@@ -75,6 +75,13 @@ test("package.json declares zero runtime dependencies and test/ contains only *.
   for (const name of testEntries) {
     assert.ok(name.endsWith(".test.mjs"), `Non-test file in test/: ${name}`);
   }
+
+  for (const file of listTsFiles(join(ROOT, "src"))) {
+    const rel = relative(ROOT, file).replace(/\\/g, "/");
+    const src = readFileSync(file, "utf8");
+    assert.doesNotMatch(src, /from\s+["']node:child_process["']|from\s+["']child_process["']/, `Forbidden child_process import in ${rel}`);
+    assert.doesNotMatch(src, /\b(?:spawn|execFile|execSync)\s*\(\s*["']python/i, `Forbidden Python subprocess invocation in ${rel}`);
+  }
 });
 
 test("WorkspaceAction maintains 100% parity with backend handlers and endpoint routes (zero phantom actions)", () => {

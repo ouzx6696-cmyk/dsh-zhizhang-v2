@@ -15,6 +15,15 @@ interface RawProjectControlsRow {
   readonly authorIntent: string;
   readonly currentFocus: string;
   readonly pacingTier: string;
+  readonly carrier: string;
+  readonly register: string;
+  readonly chapterWords: string;
+  readonly publishedThroughDocumentId: string | null;
+  readonly ignoreNamesJson: string;
+  readonly lockedBoundaries: string;
+  readonly worldScale: string;
+  readonly entryMode: string;
+  readonly storyDriver: string;
   readonly genreTagsJson: string;
   readonly agentToolsEnabled: number;
   readonly dailyTarget: number;
@@ -49,12 +58,32 @@ function safeParseRecord(raw: string): Record<string, number> {
   }
 }
 
+function normalizeStringListInput(raw: unknown, fallback: readonly string[], limit = 40): string[] {
+  if (raw === undefined) return [...fallback];
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.filter((t): t is string => typeof t === "string" && t.trim().length > 0).map((t) => t.trim()))].slice(0, limit);
+  }
+  if (typeof raw === "string") {
+    return [...new Set(raw.split(/[\r\n,，、;；]+/u).map((t) => t.trim()).filter(Boolean))].slice(0, limit);
+  }
+  return [...fallback];
+}
+
 export function loadProjectControls(ctx: WorkspaceContext, projectId: string): ProjectControlsDto {
   const row = stmt(ctx.db, `
     SELECT project_id AS projectId,
       author_intent AS authorIntent,
       current_focus AS currentFocus,
       pacing_tier AS pacingTier,
+      carrier,
+      register,
+      chapter_words AS chapterWords,
+      published_through_document_id AS publishedThroughDocumentId,
+      ignore_names_json AS ignoreNamesJson,
+      locked_boundaries AS lockedBoundaries,
+      world_scale AS worldScale,
+      entry_mode AS entryMode,
+      story_driver AS storyDriver,
       genre_tags_json AS genreTagsJson,
       agent_tools_enabled AS agentToolsEnabled,
       daily_target AS dailyTarget,
@@ -72,6 +101,15 @@ export function loadProjectControls(ctx: WorkspaceContext, projectId: string): P
       authorIntent: "",
       currentFocus: "",
       pacingTier: "",
+      carrier: "mobile",
+      register: "",
+      chapterWords: "",
+      publishedThroughDocumentId: null,
+      ignoreNames: [],
+      lockedBoundaries: "",
+      worldScale: "",
+      entryMode: "",
+      storyDriver: "",
       genreTags: [],
       agentToolsEnabled: false,
       dailyTarget: 0,
@@ -84,7 +122,6 @@ export function loadProjectControls(ctx: WorkspaceContext, projectId: string): P
   }
 
   const parsedContext = normalizeContextTuning(row.contextConfigJson);
-  // Keep top-level stale_foreshadow_gap aligned with contextTuning if only column was modified
   const staleGap = row.staleForeshadowGap > 0 ? row.staleForeshadowGap : parsedContext.staleForeshadowGap;
   const contextTuning = parsedContext.staleForeshadowGap === DEFAULT_CONTEXT_TUNING.staleForeshadowGap && staleGap !== DEFAULT_CONTEXT_TUNING.staleForeshadowGap
     ? normalizeContextTuning({ ...parsedContext, staleForeshadowGap: staleGap })
@@ -95,6 +132,15 @@ export function loadProjectControls(ctx: WorkspaceContext, projectId: string): P
     authorIntent: row.authorIntent,
     currentFocus: row.currentFocus,
     pacingTier: row.pacingTier,
+    carrier: row.carrier || "mobile",
+    register: row.register || "",
+    chapterWords: row.chapterWords || "",
+    publishedThroughDocumentId: row.publishedThroughDocumentId ?? null,
+    ignoreNames: safeParseStringArray(row.ignoreNamesJson || "[]"),
+    lockedBoundaries: row.lockedBoundaries || "",
+    worldScale: row.worldScale || "",
+    entryMode: row.entryMode || "",
+    storyDriver: row.storyDriver || "",
     genreTags: safeParseStringArray(row.genreTagsJson),
     agentToolsEnabled: Boolean(row.agentToolsEnabled),
     dailyTarget: row.dailyTarget,
@@ -128,12 +174,36 @@ export function saveProjectControls(ctx: WorkspaceContext, input: Input): Projec
     const pacingTier = typeof input.pacingTier === "string"
       ? input.pacingTier.trim()
       : (existing.pacingTier ?? "");
-    const genreTags = Array.isArray(input.genreTags)
-      ? input.genreTags
-          .filter((t): t is string => typeof t === "string" && t.trim().length > 0)
-          .map((t) => t.trim())
-          .slice(0, 12)
-      : (existing.genreTags ?? []);
+    const carrier = typeof input.carrier === "string"
+      ? (input.carrier.trim() || "mobile")
+      : (existing.carrier ?? "mobile");
+    const register = typeof input.register === "string"
+      ? input.register.trim()
+      : (existing.register ?? "");
+    const chapterWords = typeof input.chapterWords === "string"
+      ? input.chapterWords.trim()
+      : typeof input.chapterWords === "number" && Number.isFinite(input.chapterWords)
+        ? String(Math.round(input.chapterWords))
+        : (existing.chapterWords ?? "");
+    const publishedThroughDocumentId = input.publishedThroughDocumentId === null || input.publishedThroughDocumentId === ""
+      ? null
+      : typeof input.publishedThroughDocumentId === "string"
+        ? input.publishedThroughDocumentId.trim()
+        : (existing.publishedThroughDocumentId ?? null);
+    const ignoreNames = normalizeStringListInput(input.ignoreNames, existing.ignoreNames ?? [], 60);
+    const lockedBoundaries = typeof input.lockedBoundaries === "string"
+      ? input.lockedBoundaries.trim()
+      : (existing.lockedBoundaries ?? "");
+    const worldScale = typeof input.worldScale === "string"
+      ? input.worldScale.trim()
+      : (existing.worldScale ?? "");
+    const entryMode = typeof input.entryMode === "string"
+      ? input.entryMode.trim()
+      : (existing.entryMode ?? "");
+    const storyDriver = typeof input.storyDriver === "string"
+      ? input.storyDriver.trim()
+      : (existing.storyDriver ?? "");
+    const genreTags = normalizeStringListInput(input.genreTags, existing.genreTags ?? [], 12);
     const agentToolsEnabled = typeof input.agentToolsEnabled === "boolean"
       ? input.agentToolsEnabled
       : Boolean(existing.agentToolsEnabled);
@@ -155,13 +225,25 @@ export function saveProjectControls(ctx: WorkspaceContext, input: Input): Projec
 
     stmt(ctx.db, `
       INSERT INTO author_project_controls (
-        project_id, author_intent, current_focus, pacing_tier, genre_tags_json,
-        agent_tools_enabled, daily_target, stale_foreshadow_gap, context_config_json, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        project_id, author_intent, current_focus, pacing_tier, carrier, register,
+        chapter_words, published_through_document_id, ignore_names_json,
+        locked_boundaries, world_scale, entry_mode, story_driver,
+        genre_tags_json, agent_tools_enabled, daily_target, stale_foreshadow_gap,
+        context_config_json, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (project_id) DO UPDATE SET
         author_intent = excluded.author_intent,
         current_focus = excluded.current_focus,
         pacing_tier = excluded.pacing_tier,
+        carrier = excluded.carrier,
+        register = excluded.register,
+        chapter_words = excluded.chapter_words,
+        published_through_document_id = excluded.published_through_document_id,
+        ignore_names_json = excluded.ignore_names_json,
+        locked_boundaries = excluded.locked_boundaries,
+        world_scale = excluded.world_scale,
+        entry_mode = excluded.entry_mode,
+        story_driver = excluded.story_driver,
         genre_tags_json = excluded.genre_tags_json,
         agent_tools_enabled = excluded.agent_tools_enabled,
         daily_target = excluded.daily_target,
@@ -173,6 +255,15 @@ export function saveProjectControls(ctx: WorkspaceContext, input: Input): Projec
       authorIntent,
       currentFocus,
       pacingTier,
+      carrier,
+      register,
+      chapterWords,
+      publishedThroughDocumentId,
+      JSON.stringify(ignoreNames),
+      lockedBoundaries,
+      worldScale,
+      entryMode,
+      storyDriver,
       JSON.stringify(genreTags),
       agentToolsEnabled ? 1 : 0,
       dailyTarget,
@@ -182,7 +273,15 @@ export function saveProjectControls(ctx: WorkspaceContext, input: Input): Projec
     );
 
     ctx.event(projectId, "chapter", "controls.saved", { projectId });
-    if (authorIntent !== existing.authorIntent || nextTuning.l1BudgetTokens !== prevTuning.l1BudgetTokens) {
+    if (
+      authorIntent !== existing.authorIntent
+      || lockedBoundaries !== (existing.lockedBoundaries ?? "")
+      || worldScale !== (existing.worldScale ?? "")
+      || carrier !== (existing.carrier ?? "mobile")
+      || register !== (existing.register ?? "")
+      || pacingTier !== (existing.pacingTier ?? "")
+      || nextTuning.l1BudgetTokens !== prevTuning.l1BudgetTokens
+    ) {
       markBookPrefixDirty(ctx, projectId);
     }
 
@@ -191,6 +290,15 @@ export function saveProjectControls(ctx: WorkspaceContext, input: Input): Projec
       authorIntent,
       currentFocus,
       pacingTier,
+      carrier,
+      register,
+      chapterWords,
+      publishedThroughDocumentId,
+      ignoreNames,
+      lockedBoundaries,
+      worldScale,
+      entryMode,
+      storyDriver,
       genreTags,
       agentToolsEnabled,
       dailyTarget,

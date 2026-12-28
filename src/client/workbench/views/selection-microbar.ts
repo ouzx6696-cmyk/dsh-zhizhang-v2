@@ -332,7 +332,7 @@ export function createSelectionMicrobar(
 
     previewCard.replaceChildren();
     previewCard.hidden = false;
-    previewCard.append(el("p", { className: "setting-title", text: `局部微改写对照（消耗 ${res.tokens} tokens）` }));
+    previewCard.append(el("p", { className: "setting-title", text: "局部微改写对照" }));
 
     const preCheck = resolveCapturedSelection(captured, host.getState().documentId, editor.value);
     if (!preCheck.ok) {
@@ -394,7 +394,7 @@ export function createSelectionMicrobar(
   }
 
   const handoffBtn = createButton({
-    label: "交给 Agent 改写",
+    label: "交给伙伴改写",
     variant: "primary",
     size: "sm",
     dataset: { selectionAgentHandoff: "true" },
@@ -404,7 +404,9 @@ export function createSelectionMicrobar(
       const { projectId, documentId, snapshot } = host.getState();
       if (!documentId) return;
       const before = editor.value.slice(0, sel.start);
-      const paragraphIndex = before.trim().length === 0 ? 1 : before.split(/\r?\n\s*\r?\n/).length;
+      const nonEmptyBefore = before.split(/\r?\n/u).filter((line) => line.trim().length > 0);
+      const endsWithNewline = /\r?\n[ \t]*$/u.test(before);
+      const paragraphIndex = nonEmptyBefore.length === 0 ? 1 : endsWithNewline ? nonEmptyBefore.length + 1 : nonEmptyBefore.length;
       const title = snapshot.active?.title || "当前文档";
       dispatchAgentHandoff({
         title: `精修《${title}》第 ${paragraphIndex} 段选区`,

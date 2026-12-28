@@ -14,6 +14,7 @@ import { buildToutiaoFrozenContext, createToutiaoGenerationRunner } from "./gene
 import { createToutiaoAgentTools } from "./tools.ts";
 import {
   acceptArticle,
+  adoptCandidateQa,
   buildCandidateQa,
   latestReport,
   onDraftSaved,
@@ -99,6 +100,7 @@ export function createToutiaoModule(
     "article.plan": { scope: "document", handler: (ctx, input, row) => planArticle(ctx, row!, input) },
     "article.rename": { scope: "document", handler: (ctx, input, row) => renameArticle(ctx, row!, input) },
     "article.qa": { scope: "document", handler: (ctx, input, row) => recordQa(ctx, row!, input) },
+    "article.qa.adopt": { scope: "document", handler: (ctx, input, row) => adoptCandidateQa(ctx, row!, input) },
     "article.refine": { scope: "document", handler: (ctx, input, row) => refineDraft(ctx, row!, input) },
     "article.accept": { scope: "document", handler: (ctx, input, row) => acceptArticle(ctx, row!, input) },
     "approval.decide": { scope: "document", handler: (ctx, input, row) => decideApproval(ctx, row!, input) },

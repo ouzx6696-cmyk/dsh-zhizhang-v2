@@ -5,8 +5,10 @@ import type {
   AiProposalKind,
   AutopilotBatchDto,
   ChapterDiagnosticsReportDto,
+  ChapterHygieneReportDto,
   ChapterStatusWord,
   ContextTuningConfigDto,
+  FlavorContractDto,
   ForeshadowDto,
   ForeshadowStatus,
   LocalBundleFileDto,
@@ -18,6 +20,8 @@ import type {
   ProjectImportSummaryDto,
   SearchHitDto,
   SettingEntryDto,
+  StockpileStatsDto,
+  VoiceSampleDto,
 } from "./fanqie.ts";
 import type {
   ArticleModeId,
@@ -200,6 +204,7 @@ export interface RunSummary {
   readonly generationState: string | null;
   readonly generationError: string | null;
   readonly recoveryHints?: readonly RecoveryHintDto[];
+  readonly hygieneReport?: ChapterHygieneReportDto | null;
 }
 export type RunSummaryView = RunSummary;
 
@@ -277,6 +282,10 @@ export interface ContextAssemblyReportDto {
   readonly slots: readonly ContextSlotReportDto[];
   readonly activeTechniqueIds: readonly string[];
   readonly activeDeconstructionIds: readonly string[];
+  readonly unresolvedSummons?: readonly string[];
+  readonly strippedBlocks?: readonly string[];
+  readonly actContractStripped?: boolean;
+  readonly briefingSummary?: string;
 }
 
 export interface ContextBundleDto {
@@ -325,6 +334,16 @@ export interface PlanningDto {
   readonly lockedFacts?: string;
   readonly knowledge?: string;
   readonly sections?: Readonly<Record<string, string>>;
+  readonly coreScene?: string;
+  readonly continuation?: string;
+  readonly revealCap?: string;
+  readonly closure?: string;
+  readonly entryMode?: string;
+  readonly sceneMethod?: string;
+  readonly summonCharacters?: readonly string[];
+  readonly summonRules?: readonly string[];
+  readonly prereqDocumentIds?: readonly string[];
+  readonly titleDraft?: string;
   readonly driver?: string;
   readonly opening?: string;
   readonly ending?: string;
@@ -455,6 +474,10 @@ export interface WorkspaceSnapshot {
   readonly llmDefaults?: LlmDefaultsDto;
   readonly rules?: ProtectedRulesSnapshotDto;
   readonly asOfSeq?: number;
+  readonly flavorContract?: FlavorContractDto | null;
+  readonly voiceSamples?: readonly VoiceSampleDto[];
+  readonly stockpile?: StockpileStatsDto | null;
+  readonly latestHygiene?: ChapterHygieneReportDto | null;
 }
 
 export type WorkspaceStateResponse = WorkspaceSnapshot | { readonly unchanged: true };
@@ -505,6 +528,7 @@ export type WorkspaceAction =
   | "project.create"
   | "document.create"
   | "draft.save"
+  | "chapter.read"
   | "chapter.outline"
   | "chapter.review"
   | "draft.finalize"
@@ -519,6 +543,7 @@ export type WorkspaceAction =
   | "article.plan"
   | "article.rename"
   | "article.qa"
+  | "article.qa.adopt"
   | "article.refine"
   | "article.accept"
   | "approval.decide"
@@ -609,7 +634,22 @@ export type WorkspaceAction =
   | "technique.get"
   | "deconstruct.get"
   | "chapter.outline.propose"
-  | "chapter.outline.rollback";
+  | "chapter.outline.rollback"
+  | "flavor.get"
+  | "flavor.save"
+  | "voice_sample.list"
+  | "voice_sample.save"
+  | "voice_sample.delete"
+  | "hygiene.check"
+  | "stats.stockpile"
+  | "blueprint.check"
+  | "capacity.estimate"
+  | "thread.list"
+  | "thread.save"
+  | "thread.delete"
+  | "capacity_row.list"
+  | "capacity_row.save"
+  | "capacity_row.delete";
 
 export interface ActionEntry<I = Readonly<Record<string, unknown>>, O = unknown> {
   readonly input: I;

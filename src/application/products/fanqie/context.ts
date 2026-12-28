@@ -10,27 +10,32 @@ import type {
 import {
   DEFAULT_CONTEXT_TUNING,
   countCustomizedContextFields,
+  countHan,
   detectCrossChapterEchoes,
+  filterHistoricalLines,
   normalizeContextTuning,
   normalizeStageBindings,
   rankRelatedChapters,
+  sanitizeCardHeading,
+  sanitizeLoreCardForWriter,
   settingsAt,
+  stripActStateContract,
   type ChapterEntityMention,
   type RelatedChapterCandidate,
   type RelatedChapterMatch,
   type SettingFact,
 } from "../../../domain/fanqie/index.ts";
-import { anchor } from "../../../domain/shared/index.ts";
+import { anchor, cid } from "../../../domain/shared/index.ts";
 import { searchRelatedChaptersByFts, stmt } from "../../../storage/index.ts";
 import {
   buildTaskProtocolSection,
+  FANQIE_SYSTEM_KERNEL,
   normalizeCacheText,
   sha256Prefix,
-  SHARED_WORKBENCH_SYSTEM_KERNEL,
   type LayeredPromptPayload,
 } from "../../../workflow/cache-layer.ts";
 import { assembleContextBundle, type ContextSlotInput } from "../../../workflow/context-slots.ts";
-import { buildFanqieWritingDirective } from "../../../workflow/prompts/index.ts";
+import { buildFanqieBriefing } from "../../../workflow/prompts/index.ts";
 import { estimateTokenCount, WRITER_SYSTEM } from "../../../workflow/writing-budget.ts";
 import type { WritingPhase } from "../../../workflow/writing-stages.ts";
 import { count, invalid, type DocumentRow, type Input, type WorkspaceContext } from "../../context.ts";
@@ -43,6 +48,7 @@ import {
   type VolumeMilestoneL2Result,
 } from "./cache-snapshot.ts";
 import { loadProjectControls } from "./controls.ts";
+import { loadFlavorContract, loadVoiceSamples } from "./flavor-service.ts";
 import { queryTechniqueRecommendations, resolveMountedLibraryForChapter } from "./library.ts";
 import { approvedFacts } from "./shared.ts";
 
@@ -87,7 +93,7 @@ export function buildFanqieLayeredPayload(
   tailParts.push(buildTaskProtocolSection(phase, extraDirectives));
 
   return {
-    systemKernel: SHARED_WORKBENCH_SYSTEM_KERNEL,
+    systemKernel: FANQIE_SYSTEM_KERNEL,
     bookPrefix: shared.l1.compiledText || undefined,
     bookPrefixSha256: shared.l1.snapshot.prefixSha256 || undefined,
     bookSnapshotVersion: shared.l1.snapshot.version,
@@ -156,11 +162,14 @@ function formatPovBoundaryBlock(
   loreMetaByFactId: ReadonlyMap<string, { readonly entityName: string; readonly category: string }>,
 ): string {
   if (!viewpoint) return "";
-  const knownIds = new Set(knownFacts.map((f) => f.id));
+  const isVisible = (f: SettingFact) => f.visibility !== "backstage" && f.contextMode !== "never";
+  const publicAllFacts = allFacts.filter(isVisible);
+  const publicKnownFacts = knownFacts.filter(isVisible);
+  const knownIds = new Set(publicKnownFacts.map((f) => f.id));
   const lines: string[] = [];
 
   // Character voice anchor for the active POV character
-  const voiceFacts = allFacts.filter((f) => {
+  const voiceFacts = publicAllFacts.filter((f) => {
     const meta = loreMetaByFactId.get(f.id);
     if (!meta || meta.category !== "character") return false;
     return meta.entityName === viewpoint || (f.aliases ?? []).includes(viewpoint);
@@ -172,10 +181,10 @@ function formatPovBoundaryBlock(
     );
   }
 
-  if (knownFacts.length > 0) {
+  if (publicKnownFacts.length > 0) {
     lines.push(
       `当前视角人物「${viewpoint}」已获知设定（允许直接描写）：`,
-      ...knownFacts.map((fact) => {
+      ...publicKnownFacts.map((fact) => {
         const meta = loreMetaByFactId.get(fact.id);
         const label = meta?.entityName ? `${meta.entityName} · ` : "";
         return `- [${fact.id}] ${label}${fact.note}（来源：${fact.source}）`;
@@ -185,34 +194,62 @@ function formatPovBoundaryBlock(
     lines.push(`当前视角人物「${viewpoint}」暂无已获知专项设定。`);
   }
 
-  const hiddenEntries = allFacts
+  // D1: Only list hidden fact IDs (never entity names) so writer never gets spoiled by names.
+  const hiddenEntries = publicAllFacts
     .filter((f) => f.kind !== "agreement" && !knownIds.has(f.id))
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-    .map((f) => {
-      const meta = loreMetaByFactId.get(f.id);
-      return meta?.entityName ? `[${f.id}] ${meta.entityName}` : `[${f.id}]`;
-    });
+    .map((f) => `[${f.id}]`);
   if (hiddenEntries.length > 0) {
     lines.push(
-      `【严禁泄露】以下 L1 客观设定在当前章节对「${viewpoint}」仍属未知，切勿通过内心独白、旁白识破或对话提前泄露：${hiddenEntries.slice(0, 24).join("、")}`,
+      `【严禁泄露】以下编号对应的设定在当前章节对「${viewpoint}」仍属未知，切勿通过内心独白、旁白识破或对话提前泄露：${hiddenEntries.slice(0, 24).join("、")}`,
     );
   }
   return lines.join("\n");
 }
 
-function formatOutlineBlock(plan: Input | null, title: string): string {
-  if (!plan) return `章节标题：${title}`;
+function formatOutlineBlock(
+  plan: Input | null,
+  title: string,
+  order: readonly string[],
+  currentChapterNo: number,
+): { readonly text: string; readonly strippedLines: number } {
+  if (!plan) return { text: `章节标题：${title}`, strippedLines: 0 };
   const lines = [`章节标题：${title}`];
-  if (typeof plan.viewpoint === "string") lines.push(`视角人物：${plan.viewpoint}`);
+  if (typeof plan.titleDraft === "string" && plan.titleDraft.trim()) lines.push(`拟定章题：${plan.titleDraft.trim()}`);
+  if (typeof plan.viewpoint === "string" && plan.viewpoint.trim()) lines.push(`视角人物：${plan.viewpoint.trim()}`);
   if (typeof plan.target === "number") lines.push(`目标字数：${plan.target}`);
-  if (typeof plan.lockedFacts === "string") lines.push(`锁定事实：${plan.lockedFacts}`);
-  if (typeof plan.knowledge === "string") lines.push(`人物知识边界：${plan.knowledge}`);
+  if (typeof plan.coreScene === "string" && plan.coreScene.trim()) lines.push(`核心主戏：${plan.coreScene.trim()}`);
+  if (typeof plan.continuation === "string" && plan.continuation.trim()) lines.push(`接续与视角：${plan.continuation.trim()}`);
+  if (typeof plan.revealCap === "string" && plan.revealCap.trim()) lines.push(`本章兑现与揭示上限：${plan.revealCap.trim()}`);
+  if (typeof plan.closure === "string" && plan.closure.trim()) lines.push(`闭合条件与可见结果：${plan.closure.trim()}`);
+  if (typeof plan.entryMode === "string" && plan.entryMode.trim()) lines.push(`首章入场方式：${plan.entryMode.trim()}`);
+  if (typeof plan.sceneMethod === "string" && plan.sceneMethod.trim()) lines.push(`临时写法与结束位置：${plan.sceneMethod.trim()}`);
+  if (Array.isArray(plan.summonCharacters) && plan.summonCharacters.length > 0) {
+    const names = plan.summonCharacters.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+    if (names.length > 0) lines.push(`出场人物：${names.join("、")}`);
+  }
+  if (Array.isArray(plan.summonRules) && plan.summonRules.length > 0) {
+    const rules = plan.summonRules.filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+    if (rules.length > 0) lines.push(`动用规则与器物：${rules.join("、")}`);
+  }
+  if (Array.isArray(plan.prereqDocumentIds) && plan.prereqDocumentIds.length > 0) {
+    const prereqLabels = plan.prereqDocumentIds
+      .filter((v): v is string => typeof v === "string")
+      .map((docId) => {
+        const idx = order.indexOf(docId);
+        return idx >= 0 ? cid(idx + 1) : docId;
+      });
+    if (prereqLabels.length > 0) lines.push(`前置章：${prereqLabels.join("、")}`);
+  }
+  if (typeof plan.lockedFacts === "string" && plan.lockedFacts.trim()) lines.push(`锁定事实：${plan.lockedFacts.trim()}`);
+  if (typeof plan.knowledge === "string" && plan.knowledge.trim()) lines.push(`人物知识边界：${plan.knowledge.trim()}`);
   if (plan.sections && typeof plan.sections === "object") {
     for (const [sec, val] of Object.entries(plan.sections as Record<string, unknown>)) {
       if (typeof val === "string" && val.trim()) lines.push(`${sec}：${val}`);
     }
   }
-  return lines.join("\n");
+  const filtered = filterHistoricalLines(lines.join("\n"), Math.max(1, currentChapterNo));
+  return { text: filtered.text, strippedLines: filtered.strippedLines };
 }
 
 function formatRelatedChaptersBlock(matches: readonly RelatedChapterMatch[]): string {
@@ -343,6 +380,8 @@ export function buildFanqieFrozenContext(
 
   // 4D Zero-token related historical chapter recall (outside configured recent window)
   const currentIdx = order.indexOf(row.id);
+  const currentChapterNo = currentIdx >= 0 ? currentIdx + 1 : 1;
+  const outlineBuilt = formatOutlineBlock(plan, row.title, order, currentChapterNo);
   const foreshadowRows = stmt(ctx.db, `
     SELECT title, planted_chapter_id AS plantedChapterId, target_chapter_id AS targetChapterId, status, note
     FROM author_foreshadows
@@ -389,7 +428,7 @@ export function buildFanqieFrozenContext(
       entityMentions,
       viewpoint,
       currentEntityNames,
-      currentOutlineText: formatOutlineBlock(plan, row.title) + "\n" + instruction,
+      currentOutlineText: outlineBuilt.text + "\n" + instruction,
       semanticScores,
       recentWindow: tuning.relatedHistoryRecentExclude,
       topK: tuning.relatedHistoryTopK,
@@ -422,13 +461,141 @@ export function buildFanqieFrozenContext(
     }
   }
 
-  const loreMetaRows = stmt(ctx.db, `
-    SELECT fact_id AS factId, entity_name AS entityName, category
+  const loreFullRows = stmt(ctx.db, `
+    SELECT fact_id AS factId, entity_name AS entityName, category, value
     FROM author_lore_current WHERE project_id = ?;
-  `).all(row.projectId) as readonly { factId: string; entityName: string; category: string }[];
+  `).all(row.projectId) as readonly { factId: string; entityName: string; category: string; value: string }[];
   const loreMetaByFactId = new Map(
-    loreMetaRows.map((m) => [m.factId, { entityName: m.entityName, category: m.category }]),
+    loreFullRows.map((m) => [m.factId, { entityName: m.entityName, category: m.category }]),
   );
+
+  // Compute beforeHan, historical mode, and publishedCount for G39 briefing & anti-spoiler caps
+  const allDocBodies = stmt(ctx.db, `
+    SELECT a.id, a.act_id AS actId, r.body
+    FROM author_documents a
+    LEFT JOIN documents d ON d.document_id = a.id
+    LEFT JOIN revisions r ON r.revision_id = d.current_revision_id
+    WHERE a.project_id = ?;
+  `).all(row.projectId) as readonly { id: string; actId: string | null; body: string | null }[];
+  const bodyById = new Map(allDocBodies.map((d) => [d.id, d.body ?? ""]));
+  let beforeHan = 0;
+  if (currentIdx > 0) {
+    for (let i = 0; i < currentIdx; i++) {
+      beforeHan += countHan(bodyById.get(order[i]) ?? "");
+    }
+  }
+  const historical =
+    currentIdx >= 0
+    && order.slice(currentIdx + 1).some((id) => (bodyById.get(id) ?? "").trim().length > 0);
+  const maxVisibleCh = historical ? Math.max(1, currentChapterNo - 1) : currentChapterNo;
+  const publishedIdx = controls.publishedThroughDocumentId ? order.indexOf(controls.publishedThroughDocumentId) : -1;
+  const publishedCount = publishedIdx >= 0 ? publishedIdx + 1 : 0;
+
+  // Voice samples / cold-start L3 slot (G33)
+  const flavorDto = loadFlavorContract(ctx, row.projectId);
+  const allVoiceSamples = loadVoiceSamples(ctx, row.projectId);
+  const visibleVoiceSamples = allVoiceSamples.filter((sample) => {
+    if (!sample.sourceDocumentId) return !historical;
+    const srcIdx = order.indexOf(sample.sourceDocumentId);
+    return srcIdx >= 0 && srcIdx < (currentIdx >= 0 ? currentIdx : order.length);
+  });
+  let voiceSamplesContent = "";
+  if (visibleVoiceSamples.length > 0) {
+    voiceSamplesContent = visibleVoiceSamples
+      .map((sample, idx) => {
+        const srcIdx = sample.sourceDocumentId ? order.indexOf(sample.sourceDocumentId) : -1;
+        const srcTag = srcIdx >= 0 ? `来源：${cid(srcIdx + 1)}` : "来源：全书样段";
+        const sitTag = sample.situation ? ` · 适用：${sample.situation}` : "";
+        return `#### 原生样段 ${idx + 1}（${srcTag}${sitTag}）\n${sample.text}`;
+      })
+      .join("\n\n");
+  } else if (flavorDto.coldStart.trim()) {
+    voiceSamplesContent = `#### 冷启动质感锚点\n${flavorDto.coldStart.trim()}`;
+  }
+
+  // Exact summon recall L3 slot (G36)
+  const summonNames: string[] = [];
+  if (Array.isArray(plan?.summonCharacters)) {
+    for (const v of plan.summonCharacters) {
+      if (typeof v === "string" && v.trim()) summonNames.push(v.trim());
+    }
+  }
+  if (Array.isArray(plan?.summonRules)) {
+    for (const v of plan.summonRules) {
+      if (typeof v === "string" && v.trim()) summonNames.push(v.trim());
+    }
+  }
+  const uniqueSummons = [...new Set(summonNames)];
+  const unresolvedSummons: string[] = [];
+  const strippedBlocks: string[] = [];
+  if (outlineBuilt.strippedLines > 0) strippedBlocks.push(`章纲未来章号(${outlineBuilt.strippedLines}行)`);
+  const summonLines: string[] = [];
+  const stripNameNote = (name: string) => name.split(/[（(\s：:—]/u)[0].trim();
+
+  if (uniqueSummons.length > 0) {
+    const parsedLoreCards: {
+      factId: string;
+      entityName: string;
+      category: string;
+      note: string;
+      aliases: readonly string[];
+      tier?: string;
+    }[] = [];
+    for (const loreRow of loreFullRows) {
+      try {
+        const parsed = JSON.parse(loreRow.value) as SettingFact;
+        if (parsed.visibility === "backstage" || parsed.contextMode === "never") continue;
+        parsedLoreCards.push({
+          factId: loreRow.factId,
+          entityName: loreRow.entityName,
+          category: loreRow.category,
+          note: parsed.note ?? "",
+          aliases: parsed.aliases ?? [],
+          tier: parsed.tier,
+        });
+      } catch {
+        // Ignore malformed row.
+      }
+    }
+
+    const matchedFactIds = new Set<string>();
+    for (const target of uniqueSummons) {
+      const targetBase = stripNameNote(target);
+      const matches = parsedLoreCards.filter((card) => {
+        if (!card.entityName) return false;
+        if (card.entityName === target || card.aliases.includes(target)) return true;
+        const cardBase = stripNameNote(card.entityName);
+        if (cardBase && targetBase && cardBase === targetBase) return true;
+        return card.aliases.some((alias) => stripNameNote(alias) === targetBase);
+      });
+      if (matches.length === 0) {
+        unresolvedSummons.push(sanitizeCardHeading(target, maxVisibleCh));
+        continue;
+      }
+      let anyVisibleCard = false;
+      for (const card of matches) {
+        if (matchedFactIds.has(card.factId)) {
+          anyVisibleCard = true;
+          continue;
+        }
+        const sanitized = sanitizeLoreCardForWriter(card.note, maxVisibleCh);
+        if (sanitized.stripped) strippedBlocks.push(`人物底牌:${sanitizeCardHeading(card.entityName, maxVisibleCh)}`);
+        if (!sanitized.text.trim()) continue;
+        matchedFactIds.add(card.factId);
+        anyVisibleCard = true;
+        const heading = sanitizeCardHeading(card.entityName, maxVisibleCh);
+        const tierBadge = card.tier === "retired" ? "|已退场" : card.tier === "minor" ? "|常驻配角" : "";
+        summonLines.push(`- [${card.factId}${tierBadge}] ${heading}（${card.category}）：${sanitized.text}`);
+      }
+      if (!anyVisibleCard) {
+        unresolvedSummons.push(sanitizeCardHeading(target, maxVisibleCh));
+      }
+    }
+    if (unresolvedSummons.length > 0) {
+      summonLines.push(`- [点名但无可见资料] ${unresolvedSummons.join("、")}`);
+    }
+  }
+  const summonContent = summonLines.join("\n");
 
   // Due & overdue foreshadows for current chapter (high-priority L3 slot)
   const staleGap = tuning.staleForeshadowGap;
@@ -475,16 +642,57 @@ export function buildFanqieFrozenContext(
 
   const activeAct = row.actId
     ? (stmt(ctx.db, `
-        SELECT title, goal, arc_goal AS arcGoal, pacing_template AS pacingTemplate
+        SELECT title, goal, arc_goal AS arcGoal, pacing_template AS pacingTemplate,
+          motive_matrix AS motiveMatrix, state_contract AS stateContract,
+          is_volume_finale AS isVolumeFinale, act_type AS actType
         FROM author_acts WHERE id = ? AND project_id = ?;
       `).get(row.actId, row.projectId) as
-        | { title: string; goal: string; arcGoal: string; pacingTemplate: string }
+        | {
+            title: string;
+            goal: string;
+            arcGoal: string;
+            pacingTemplate: string;
+            motiveMatrix: string;
+            stateContract: string;
+            isVolumeFinale: number;
+            actType: string;
+          }
         | undefined)
     : undefined;
+  let actPlanContent = "";
+  let actContractStripped = false;
+  if (activeAct) {
+    let actEndChapterNo = currentChapterNo;
+    for (const d of allDocBodies) {
+      if (d.actId === row.actId) {
+        const idx = order.indexOf(d.id);
+        if (idx >= 0 && idx + 1 > actEndChapterNo) actEndChapterNo = idx + 1;
+      }
+    }
+    const actParts: string[] = [
+      `当前幕：${activeAct.title}${activeAct.actType ? `（${activeAct.actType}）` : ""}${activeAct.isVolumeFinale ? " [本卷收官幕]" : ""}`,
+    ];
+    const actGoalText = activeAct.arcGoal || activeAct.goal;
+    if (actGoalText) actParts.push(`- 幕目标：${actGoalText}`);
+    if (activeAct.pacingTemplate) actParts.push(`- 幕节奏：${activeAct.pacingTemplate}`);
+    if (activeAct.motiveMatrix.trim()) actParts.push(`- 三方私心矩阵：\n${activeAct.motiveMatrix.trim()}`);
+    if (activeAct.stateContract.trim()) {
+      const contractText = activeAct.stateContract.trim();
+      const prefixed = /^\s*[-*•]\s*(?:幕初|状态变更合同|幕末变化)/u.test(contractText)
+        ? contractText
+        : `- 幕初→幕末状态变更合同：\n  ${contractText.split(/\r?\n/u).join("\n  ")}`;
+      actParts.push(prefixed);
+    }
+    const stripped = stripActStateContract(actParts.join("\n"), actEndChapterNo, currentChapterNo);
+    actPlanContent = stripped.text;
+    actContractStripped = stripped.contractStripped;
+    if (actContractStripped) strippedBlocks.push("幕末状态变更合同");
+  }
+
   const focusParts: string[] = [];
   if (tuning.includeCurrentFocus) {
     if (controls.currentFocus) focusParts.push(controls.currentFocus);
-    if (activeAct) {
+    if (activeAct && !actPlanContent) {
       const actGoalText = activeAct.arcGoal || activeAct.goal;
       focusParts.push(
         `当前幕：${activeAct.title}${activeAct.pacingTemplate ? `（节奏：${activeAct.pacingTemplate}）` : ""}${actGoalText ? ` · 目标：${actGoalText}` : ""}`,
@@ -516,6 +724,47 @@ export function buildFanqieFrozenContext(
             priority: "high" as const,
             content: shared.l1.pendingDeltaText,
             maxShare: 0.14,
+          },
+        ]
+      : []),
+    ...(voiceSamplesContent
+      ? [
+          {
+            id: "voiceSamples",
+            label: visibleVoiceSamples.length > 0
+              ? `原生样段（${visibleVoiceSamples.length} 段）`
+              : "冷启动质感锚点",
+            group: "dynamic" as const,
+            tier: "l3" as const,
+            priority: "high" as const,
+            content: voiceSamplesContent,
+            maxShare: 0.14,
+          },
+        ]
+      : []),
+    ...(actPlanContent
+      ? [
+          {
+            id: "actPlan",
+            label: actContractStripped ? "当幕计划（已剥离幕末合同）" : "当幕计划",
+            group: "dynamic" as const,
+            tier: "l3" as const,
+            priority: "high" as const,
+            content: actPlanContent,
+            maxShare: 0.12,
+          },
+        ]
+      : []),
+    ...(summonContent
+      ? [
+          {
+            id: "summon",
+            label: `章纲点名召唤（${uniqueSummons.length} 项）`,
+            group: "dynamic" as const,
+            tier: "l3" as const,
+            priority: "high" as const,
+            content: summonContent,
+            maxShare: 0.16,
           },
         ]
       : []),
@@ -597,7 +846,7 @@ export function buildFanqieFrozenContext(
       group: "dynamic",
       tier: "l3",
       priority: "critical",
-      content: formatOutlineBlock(plan, row.title),
+      content: outlineBuilt.text,
     },
     {
       id: "relatedHistory",
@@ -676,20 +925,39 @@ export function buildFanqieFrozenContext(
       : slot,
   );
 
-  const extraDirective = buildFanqieWritingDirective({
+  const briefingMode =
+    stage === "review" ? "review" : stage === "deslop" ? "deslop" : stage === "refine" ? "refine" : "write";
+  const hasOutline = Boolean(
+    plan
+    && (
+      (typeof plan.coreScene === "string" && plan.coreScene.trim())
+      || (plan.sections && typeof plan.sections === "object" && Object.values(plan.sections as Record<string, unknown>).some((v) => typeof v === "string" && v.trim()))
+    ),
+  );
+  const extraDirective = buildFanqieBriefing({
+    chapterNo: currentChapterNo,
+    beforeHan,
+    mode: briefingMode,
     pacingTier: controls.pacingTier,
-    isGoldenThree: currentIdx >= 0 && currentIdx < 3,
+    carrier: controls.carrier,
+    register: controls.register,
+    chapterWords: controls.chapterWords,
     targetLength: typeof plan?.target === "number" ? plan.target : null,
+    entryMode: typeof plan?.entryMode === "string" && plan.entryMode.trim() ? plan.entryMode.trim() : controls.entryMode,
+    hasOutline,
+    hasSamples: visibleVoiceSamples.length > 0,
+    historical,
+    publishedCount,
   });
   const protocolFooter = buildTaskProtocolSection(stage === "refine" ? "refine" : "write", extraDirective);
   const dynamicTail = normalizeCacheText(
     [assembledL3.dynamicTail, protocolFooter].filter(Boolean).join("\n\n"),
   );
   const l3Tokens = estimateTokenCount(dynamicTail);
-  const l0Tokens = estimateTokenCount(SHARED_WORKBENCH_SYSTEM_KERNEL);
+  const l0Tokens = estimateTokenCount(FANQIE_SYSTEM_KERNEL);
   const prefixTokens = l1Tokens + l2Tokens;
   const totalEstimatedTokens = prefixTokens + l3Tokens;
-  const combinedPrefix = [SHARED_WORKBENCH_SYSTEM_KERNEL, effectiveBookPrefix, effectiveVolumePrefix]
+  const combinedPrefix = [FANQIE_SYSTEM_KERNEL, effectiveBookPrefix, effectiveVolumePrefix]
     .filter(Boolean)
     .join("\n\n===\n\n");
   const prefixSha256 = sha256Prefix(combinedPrefix);
@@ -761,6 +1029,10 @@ export function buildFanqieFrozenContext(
         slots: [...prefixSlots, ...reportedL3Slots],
         activeTechniqueIds: allTechniques.map((t) => t.id),
         activeDeconstructionIds: allDeconstructions.map((d) => d.id),
+        unresolvedSummons,
+        strippedBlocks,
+        actContractStripped,
+        briefingSummary: extraDirective.split("\n")[0] ?? "",
       },
     },
   };
@@ -820,9 +1092,9 @@ export function createFanqieGenerationRunner(): ProductGenerationRunner {
         const joined = [bundle.stablePrefix, tail].filter(Boolean).join("\n\n---\n\n");
         if (joined.trim()) {
           prompt = joined;
-          system = SHARED_WORKBENCH_SYSTEM_KERNEL;
+          system = FANQIE_SYSTEM_KERNEL;
           layered = {
-            systemKernel: SHARED_WORKBENCH_SYSTEM_KERNEL,
+            systemKernel: FANQIE_SYSTEM_KERNEL,
             bookPrefix: bundle.bookPrefix ?? (bundle.stablePrefix || undefined),
             bookPrefixSha256: bundle.bookPrefixSha256,
             bookSnapshotVersion: bundle.bookSnapshotVersion,

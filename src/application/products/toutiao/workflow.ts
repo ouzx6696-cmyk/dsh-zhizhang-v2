@@ -188,6 +188,58 @@ export function recordQa(ctx: WorkspaceContext, row: DocumentRow, input: Input) 
   });
 }
 
+/**
+ * U03: Adopt a model-generated candidate QA report for the current revision,
+ * re-evaluating structural gates and the protected 84-point qaPassed threshold
+ * before advancing the article to 待验收 or 初稿待改.
+ */
+export function adoptCandidateQa(ctx: WorkspaceContext, row: DocumentRow, input: Input) {
+  return ctx.atomic(() => {
+    const current = ctx.document(row.id);
+    ctx.currentBody(current, input);
+    if (
+      current.product !== "toutiao" ||
+      !current.mode ||
+      !current.body ||
+      !["初稿待改", "验收退回", "待验收"].includes(current.state)
+    ) {
+      refuse("article.qa.adopt", "article-not-reviewable");
+    }
+    const candidateId = text(input, "candidateId");
+    const qaRow = stmt(ctx.db, `
+      SELECT q.report, c.document_id AS documentId
+      FROM author_candidate_qa q
+      JOIN candidates c ON c.candidate_id = q.candidate_id
+      WHERE q.candidate_id = ?;
+    `).get(candidateId) as { report: string; documentId: string } | undefined;
+    if (!qaRow || qaRow.documentId !== current.id) {
+      invalid("candidateId", "candidate-qa-not-found");
+    }
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(qaRow.report) as Record<string, unknown>;
+    } catch {
+      invalid("candidateId", "candidate-qa-corrupt");
+    }
+    const qa = buildQaReport(
+      { ...parsed, score: parsed.overall },
+      structuralGates(current.mode as ArticleMode, current.title, current.body),
+    );
+    const next: ArticleStatus = qaPassed(qa) ? "待验收" : "初稿待改";
+    moveArticle(ctx, current, next);
+    const payload = {
+      documentId: row.id,
+      revisionId: current.revisionId!,
+      source: "candidate_qa",
+      candidateId,
+      ...qa,
+    };
+    recordReport(ctx, current, current.revisionId!, "article.qa", payload);
+    ctx.event(row.projectId, "evidence", "article.qa", payload);
+    return { ...qa, candidateId, state: next };
+  });
+}
+
 export function refineDraft(ctx: WorkspaceContext, row: DocumentRow, input: Input) {
   return ctx.atomic(() => {
     const current = ctx.document(row.id);

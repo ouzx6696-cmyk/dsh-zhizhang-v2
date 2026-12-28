@@ -2,6 +2,7 @@ import type {
   ProjectExportBundleDto,
   ProjectImportSummaryDto,
 } from "../../../contracts/workspace-dto.ts";
+import { readNovelFile } from "../decode.ts";
 import type { WorkbenchShellHost } from "../plugins/types.ts";
 import { el } from "../store.ts";
 import { createButton, createCard } from "../ui/primitives.ts";
@@ -74,7 +75,7 @@ export function createIoView(container: HTMLElement, host: WorkbenchShellHost) {
     const header = el("header", "", "view-header");
     const left = el("div");
     left.append(
-      el("p", "SQLite 单一真源 · 卷/幕/章 Markdown 目录双向同步", "eyebrow"),
+      el("p", "本机书库 · 卷幕章目录双向导入与导出", "eyebrow"),
       el("h1", "长篇本地项目导入与导出"),
     );
     header.append(left);
@@ -158,7 +159,7 @@ export function createIoView(container: HTMLElement, host: WorkbenchShellHost) {
 
     // Import card
     const importBody: HTMLElement[] = [
-      el("p", "支持选择本地小说目录（含卷/幕/章 `.md` 与可选 `zhizhang-project.json`）。已定稿章节（final）与已锁定设定会自动跳过保护。", "muted-copy"),
+      el("p", "支持选择本地小说目录（含卷/幕/章 .md/.txt 与可选项目清单，自动识别 UTF-8 / GB18030 / UTF-16 编码）。已定稿章节与已锁定设定会自动跳过保护。", "muted-copy"),
     ];
 
     const targetCheckLabel = el("label", "", "check");
@@ -182,9 +183,12 @@ export function createIoView(container: HTMLElement, host: WorkbenchShellHost) {
           const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
           const parts = rel.replace(/\\/g, "/").split("/");
           const stripped = parts.length > 1 ? parts.slice(1).join("/") : parts[0];
-          if (!stripped.endsWith(".md") && !stripped.endsWith(".json")) continue;
+          if (!stripped.endsWith(".md") && !stripped.endsWith(".txt") && !stripped.endsWith(".json")) continue;
           if (stripped === "export-manifest.json") continue;
-          files.push({ path: stripped, content: await file.text() });
+          const content = stripped.endsWith(".json")
+            ? await file.text()
+            : (await readNovelFile(file)).text;
+          files.push({ path: stripped, content });
         }
         prepareImport({
           ...(mergeCurrentCheck.checked && project?.product === "fanqie" ? { projectId: project.id } : {}),

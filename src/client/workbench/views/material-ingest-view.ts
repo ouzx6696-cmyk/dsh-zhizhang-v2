@@ -4,6 +4,7 @@ import type {
   MaterialIngestSessionDto,
   MaterialProposedBundleDto,
 } from "../../../contracts/workspace-dto.ts";
+import { readNovelFile } from "../decode.ts";
 import { el } from "../dom.ts";
 import type { WorkbenchShellHost } from "../plugins/types.ts";
 import { createButton, createCard, createInput } from "../ui/primitives.ts";
@@ -134,10 +135,10 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
           tag: "section",
           variant: "default",
           padding: "md",
-          title: "非标准材料转标准材料重写入（AI + DsH 协作）",
+          title: "旧稿与零散素材智能整理入库",
           body: el("p", {
             className: "muted-copy",
-            text: "请先打开一个番茄连载项目，即可将杂乱设定笔记、草稿与已完成正文通过“本地清洗切片 → AI/DsH 提炼 → 四栏预览原子入库”转为织章标准资产。",
+            text: "请先打开一个番茄连载项目，即可将杂乱设定笔记、草稿与已完成正文通过“本地清洗切片 → 智能提炼 → 四栏预览入库”转为标准章节与设定。",
           }),
         }),
       );
@@ -149,16 +150,16 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
     bodyNodes.push(
       el("p", {
         className: "muted-copy",
-        text: "支持直接上传多份 .txt / .md 或粘贴混合材料（设定笔记 + 草稿 + 已完成章节）。阶段一完全零 Token 在本地去噪切分，阶段二支持 AI 深度提炼或 DsH Agent 外部工具提交，阶段三经四栏差异核对后原子入库并重建 L1 圣经快照。",
+        text: "支持直接上传多份 .txt / .md（自动识别 UTF-8 / GB18030 / UTF-16 编码）或粘贴混合材料。阶段一在本地去噪切分，阶段二支持智能深度提炼或写作助手提交，阶段三经四栏差异核对后安全入库并更新全书设定底本。",
       }),
     );
 
     // Stage 1: Upload / Paste input
     const uploadWrap = el("div", { className: "ingest-stage-block" });
-    uploadWrap.append(el("h4", { className: "inspector-heading", text: "1. 导入非标准材料（零 Token 本地清洗与切片）" }));
+    uploadWrap.append(el("h4", { className: "inspector-heading", text: "1. 导入旧稿与零散材料（本地清洗与切片）" }));
 
     const fileLabel = el("label", { className: "ui-field" });
-    fileLabel.append(el("span", { className: "ui-field-label", text: "选择一份或多份 .txt / .md 原始文件" }));
+    fileLabel.append(el("span", { className: "ui-field-label", text: "选择一份或多份 .txt / .md 原始文件（自动兼容 GBK / UTF-8）" }));
     const fileInput = document.createElement("input");
     fileInput.type = "file";
     fileInput.className = "ui-input";
@@ -169,10 +170,16 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
       if (selected.length === 0) return;
       void host.perform(async () => {
         uploadedFiles = [];
+        const encodingNotes: string[] = [];
         for (const f of selected) {
-          uploadedFiles.push({ path: f.name, content: await f.text() });
+          const decoded = await readNovelFile(f);
+          uploadedFiles.push({ path: f.name, content: decoded.text });
+          if (decoded.warnings.length > 0) {
+            encodingNotes.push(`${f.name}：${decoded.warnings.join("；")}`);
+          }
         }
-        host.notice(`已载入 ${uploadedFiles.length} 份本地材料，可点击下方按钮开始零 Token 切片`);
+        const suffix = encodingNotes.length > 0 ? `（提示：${encodingNotes.join(" / ")}）` : "";
+        host.notice(`已载入 ${uploadedFiles.length} 份本地材料，可点击下方按钮开始本地切片${suffix}`);
         paint();
       });
     };
@@ -213,7 +220,7 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
     const stage1Actions = el("div", { className: "actions" });
     stage1Actions.append(
       createButton({
-        label: "开始零 Token 本地切片与清洗",
+        label: "开始本地切片与清洗",
         variant: "primary",
         onClick: () =>
           void host.perform(async () => {
@@ -251,12 +258,12 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
       const switcherWrap = el("div", { className: "ingest-stage-block" });
       const selField = createInput({
         kind: "select",
-        label: "选择待处理会话（包含工作台上传与 DsH Agent 提交会话）",
+        label: "选择待处理会话（包含本地上传与写作助手提交）",
         name: "ingestSessionSelect",
         value: activeSessionId,
         options: sessions.map((s) => ({
           value: s.id,
-          label: `[${s.sourceOrigin === "dsh_agent" ? "DsH Agent" : "本地上传"}] ${STATUS_LABELS[s.status] ?? s.status} · ${s.chunks.length} 片段 · ${s.totalChars} 字`,
+          label: `[${s.sourceOrigin === "dsh_agent" ? "写作助手" : "本地上传"}] ${STATUS_LABELS[s.status] ?? s.status} · ${s.chunks.length} 片段 · ${s.totalChars} 字`,
         })),
         onChange: (val) => {
           const found = sessions.find((s) => s.id === val) ?? null;
@@ -359,7 +366,7 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
               }),
           }),
           createButton({
-            label: "AI 深度标准化提炼（复用 L0+L1 缓存）",
+            label: "智能深度标准化提炼",
             variant: "secondary",
             size: "sm",
             disabled: session.status === "extracting",
@@ -553,7 +560,7 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
           const commitActions = el("div", { className: "actions" });
           commitActions.append(
             createButton({
-              label: "确认无误，原子入库并重建 L1 圣经快照",
+              label: "确认无误，写入书库并更新全书设定底本",
               variant: "primary",
               onClick: () =>
                 void host.perform(async () => {
@@ -563,7 +570,7 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
                   });
                   lastCommit = summary;
                   host.notice(
-                    `原子入库完成：新建 ${summary.chaptersCreated} 章，更新 ${summary.chaptersUpdated} 章，入库设定 ${summary.loreCommitted} 条，L1 快照升至 v${summary.l1SnapshotVersion}`,
+                    `入库完成：新建 ${summary.chaptersCreated} 章，更新 ${summary.chaptersUpdated} 章，入库设定 ${summary.loreCommitted} 条，全书设定底本升至 v${summary.l1SnapshotVersion}`,
                   );
                   await host.load();
                   await loadSessions(false);
@@ -582,7 +589,7 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
       bodyNodes.push(
         el("p", {
           className: "qa-summary tabular",
-          text: `最近一次重写入汇总：新建卷 ${s.volumesCreated} · 幕 ${s.actsCreated} · 新建章 ${s.chaptersCreated} · 更新章 ${s.chaptersUpdated} · 定稿保护跳过 ${s.chaptersSkippedLocked} · 入库设定 ${s.loreCommitted}（锁定跳过 ${s.loreSkippedLocked}） · 伏笔 ${s.foreshadowsCommitted} · L1 圣经快照 v${s.l1SnapshotVersion}`,
+          text: `最近一次导入汇总：新建卷 ${s.volumesCreated} · 幕 ${s.actsCreated} · 新建章 ${s.chaptersCreated} · 更新章 ${s.chaptersUpdated} · 定稿保护跳过 ${s.chaptersSkippedLocked} · 入库设定 ${s.loreCommitted}（锁定跳过 ${s.loreSkippedLocked}） · 伏笔 ${s.foreshadowsCommitted} · 设定底本 v${s.l1SnapshotVersion}`,
         }),
       );
     }
@@ -592,7 +599,7 @@ export function createMaterialIngestView(container: HTMLElement, host: Workbench
         tag: "section",
         variant: "default",
         padding: "md",
-        title: "非标准材料转标准材料重写入（AI + DsH 协作）",
+        title: "旧稿与零散素材智能整理入库",
         body: bodyNodes,
         className: "ingest-wizard",
       }),

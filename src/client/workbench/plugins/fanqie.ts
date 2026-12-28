@@ -6,6 +6,7 @@ import type {
   WorkspaceSnapshot,
 } from "../../../contracts/workspace-dto.ts";
 import { EDITORIAL_REJECTION_LIMIT } from "../../contracts/protected-rules.ts";
+import { countHanChars } from "../diff.ts";
 import { byId, el } from "../dom.ts";
 import { createAutopilotPanel } from "../views/autopilot-panel.ts";
 import { createContextPreviewPanel } from "../views/context-preview.ts";
@@ -41,8 +42,9 @@ export const fanqieUiModule: ProductLineUiModule = {
     return "番茄连载";
   },
 
-  wordCountHint() {
-    return "建议 2,000–2,500 字";
+  wordCountHint(snapshot) {
+    const target = snapshot.planning?.target;
+    return target && target > 0 ? `本章目标 ${target.toLocaleString("zh-Hans")} 字` : "目标 2,000–2,500 字";
   },
 
   mount(host: WorkbenchShellHost): ProductLineUiSession {
@@ -77,6 +79,7 @@ export const fanqieUiModule: ProductLineUiModule = {
     });
     const diagnosticsPanel = createDiagnosticsPanel(diagnosticsRoot, host, {
       getProviderModel: getRunProviderModel,
+      onLocateParagraph: (text, lineIndex) => host.locateParagraph?.(text, lineIndex),
       getRunDefaults: () => {
         const startForm = byId<HTMLFormElement>("start-run");
         const pointVal = Number((startForm.elements.namedItem("point") as HTMLInputElement | null)?.value || 1);
@@ -198,11 +201,34 @@ export const fanqieUiModule: ProductLineUiModule = {
       }
     });
 
-    // Bind Fanqie outline planning form
+    // Bind Fanqie outline planning form (D6: 9 skill fields + legacy 4 sections)
+    const splitCsvList = (raw: string | undefined): string[] =>
+      (raw ?? "")
+        .split(/[,，、;\n]+/u)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    const outlineFormEl = byId<HTMLFormElement>("chapter-outline");
+    const coreSceneField = outlineFormEl.elements.namedItem("coreScene") as HTMLTextAreaElement | null;
+    const coreSceneCounter = document.getElementById("outline-core-scene-counter");
+    const syncCoreSceneCounter = () => {
+      if (!coreSceneField || !coreSceneCounter) return;
+      const han = countHanChars(coreSceneField.value);
+      coreSceneCounter.textContent = `${han} 字（建议 40–70 字）`;
+      coreSceneCounter.classList.toggle("status-warning", han > 0 && (han < 35 || han > 85));
+    };
+    coreSceneField?.addEventListener("input", syncCoreSceneCounter);
+
     host.bindForm("chapter-outline", async (values) => {
-      const result = await host.change<{ warnings: string[] }>("chapter.outline", {
+      const payload: Record<string, unknown> = {
         ...values,
-        target: Number(values.target),
+        target: Number(values.target || 2200),
+      };
+      if (values.summonCharacters !== undefined) payload.summonCharacters = splitCsvList(values.summonCharacters);
+      if (values.summonRules !== undefined) payload.summonRules = splitCsvList(values.summonRules);
+      if (values.prereqDocumentIds !== undefined) payload.prereqDocumentIds = splitCsvList(values.prereqDocumentIds);
+      const result = await host.change<{ warnings: string[] }>("chapter.outline", payload, {
+        message: "章纲已保存",
       });
       if (result.warnings.length) host.notice(result.warnings.join(" · "));
     });
@@ -222,7 +248,7 @@ export const fanqieUiModule: ProductLineUiModule = {
 
     host.bindForm("setting-proposal", async (values, form) => {
       const { projectId, documentId } = host.getState();
-      const from = { chapterId: values.fromChapter || documentId, point: Number(values.point) };
+      const from = { chapterId: values.fromChapter || documentId, point: Number(values.point || 1) };
       const people = Array.from(byId("setting-people").children, (row) => {
         const character = row.querySelector<HTMLInputElement>("[data-person]")!.value;
         const chapterId = row.querySelector<HTMLSelectElement>("[data-when]")!.value;
@@ -234,11 +260,16 @@ export const fanqieUiModule: ProductLineUiModule = {
             : undefined,
         };
       });
+      const autoFactId = values.factId?.trim() || `fact-${Date.now().toString(36)}`;
       await host.change(
         "setting.propose",
         {
           projectId,
-          factId: values.factId,
+          factId: autoFactId,
+          entityName: values.entityName?.trim() || undefined,
+          category: values.category || undefined,
+          visibility: values.visibility || "public",
+          contextMode: values.contextMode || "always",
           note: values.note,
           source: values.source,
           from,
@@ -433,16 +464,23 @@ export const fanqieUiModule: ProductLineUiModule = {
           const outline = byId<HTMLFormElement>("chapter-outline");
           outline.reset();
           const plan = snapshot.planning ?? {};
-          const flatPlan: Record<string, unknown> = { ...plan, ...(plan.sections ?? {}) };
+          const flatPlan: Record<string, unknown> = {
+            ...plan,
+            ...(plan.sections ?? {}),
+            summonCharacters: Array.isArray(plan.summonCharacters) ? plan.summonCharacters.join("、") : "",
+            summonRules: Array.isArray(plan.summonRules) ? plan.summonRules.join("、") : "",
+            prereqDocumentIds: Array.isArray(plan.prereqDocumentIds) ? plan.prereqDocumentIds.join(", ") : "",
+          };
           for (const [key, value] of Object.entries(flatPlan)) {
             const field = outline.elements.namedItem(key);
             if (
-              (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&
+              (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement) &&
               (typeof value === "string" || typeof value === "number")
             ) {
               field.value = String(value);
             }
           }
+          syncCoreSceneCounter();
         }
 
         if (contextDoc !== `${active.id}:${snapshot.asOfSeq ?? 0}`) {

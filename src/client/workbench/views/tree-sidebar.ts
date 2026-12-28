@@ -10,10 +10,10 @@ import { createVirtualList } from "./virtual-list.ts";
 
 const CHAPTER_STATE_LABELS: Readonly<Record<string, string>> = {
   planned: "待写",
-  drafting: "草稿",
-  drafted: "待审",
-  reviewed: "已审",
-  final: "定稿",
+  drafting: "写作中",
+  drafted: "已有草稿",
+  reviewed: "已审稿",
+  final: "已定稿",
 };
 
 export type FlatTreeNode =
@@ -252,7 +252,12 @@ export function createTreeSidebar(
       btn.setAttribute("aria-level", String(level));
       btn.setAttribute("aria-expanded", String(!node.collapsed));
       btn.tabIndex = resolveTabIndex(node.key);
-      btn.textContent = `${node.collapsed ? "▸" : "▾"} ${node.volume.title}（${node.count}章${node.chars > 0 ? ` · ${formatCharCount(node.chars)}` : ""}）`;
+      const countText = `${node.count}章${node.chars > 0 ? ` · ${formatCharCount(node.chars)}` : ""}`;
+      btn.title = `${node.volume.title}（${countText}）`;
+      btn.append(
+        el("span", `${node.collapsed ? "▸" : "▾"} ${node.volume.title}`, "tree-row-title"),
+        el("span", countText, "tree-row-meta tabular"),
+      );
       return btn;
     }
     if (node.kind === "act") {
@@ -265,7 +270,11 @@ export function createTreeSidebar(
       btn.setAttribute("aria-level", String(level));
       btn.setAttribute("aria-expanded", String(!node.collapsed));
       btn.tabIndex = resolveTabIndex(node.key);
-      btn.textContent = `${node.collapsed ? "▸" : "▾"} ${node.act.title}（${node.count}）`;
+      btn.title = `${node.act.title}（${node.count}章）`;
+      btn.append(
+        el("span", `${node.collapsed ? "▸" : "▾"} ${node.act.title}`, "tree-row-title"),
+        el("span", `${node.count}章`, "tree-row-meta tabular"),
+      );
       return btn;
     }
     if (node.kind === "ungrouped") {
@@ -288,14 +297,21 @@ export function createTreeSidebar(
 
     const badge = node.state ? (CHAPTER_STATE_LABELS[node.state] ?? node.state) : "";
     const chars = typeof node.charCount === "number" && node.charCount > 0 ? formatCharCount(node.charCount) : "";
-    const syncTag = node.syncStatus === "dirty" ? "待同步" : "";
-    const metaText = [badge, chars, syncTag].filter(Boolean).join(" · ");
+    const metaText = [chars, badge].filter(Boolean).join(" · ");
 
     const displayTitle = node.title || options?.formatUntitled?.({ id: node.id, title: node.title }) || "未命名稿件";
-    button.title = metaText ? `${displayTitle} · ${metaText}` : displayTitle;
+    button.title = [displayTitle, metaText, node.syncStatus === "dirty" ? "记忆待更新" : ""].filter(Boolean).join(" · ");
     button.append(el("span", displayTitle, "doc-nav-title"));
-    if (metaText) {
-      button.append(el("span", metaText, "doc-nav-meta tabular"));
+    if (metaText || node.syncStatus === "dirty") {
+      const metaEl = el("span", "", "doc-nav-meta tabular");
+      if (metaText) metaEl.append(document.createTextNode(metaText));
+      if (node.syncStatus === "dirty") {
+        const dot = el("span", "", "tree-sync-dot");
+        dot.title = "记忆待更新";
+        dot.setAttribute("aria-label", "记忆待更新");
+        metaEl.append(dot);
+      }
+      button.append(metaEl);
     }
     return button;
   }

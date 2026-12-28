@@ -57,6 +57,23 @@ export const toutiaoUiModule: ProductLineUiModule = {
     );
 
     // Bind Toutiao workflow actions
+    host.bindClick("qa-adopt", async () => {
+      const snap = host.getState().snapshot;
+      const candidateRun = snap.runs?.find((r) => Boolean(r.candidateQa || r.candidateQaReport));
+      if (!candidateRun) {
+        throw new Error("当前没有可供采用的候选质检报告。");
+      }
+      const result = await host.change<CandidateQaReport>(
+        "article.qa.adopt",
+        { runId: candidateRun.id },
+        { savedVersion: true },
+      );
+      host.notice(
+        [...result.hardGates, ...result.fails].join(" · ") ||
+          `已采用候选质检报告 · ${result.overall} 分${result.passed ? "（已进入待验收）" : "（未达标，请继续修订）"}`,
+      );
+    });
+
     host.bindForm("qa", async (values) => {
       const result = await host.change<CandidateQaReport>(
         "article.qa",
@@ -67,7 +84,7 @@ export const toutiaoUiModule: ProductLineUiModule = {
         },
         { savedVersion: true },
       );
-      host.notice([...result.hardGates, ...result.fails].join(" · ") || `质检已记录 · ${result.overall} 分`);
+      host.notice([...result.hardGates, ...result.fails].join(" · ") || `人工质检已记录 · ${result.overall} 分`);
     });
 
     host.bindClick("refine", () =>
@@ -76,6 +93,17 @@ export const toutiaoUiModule: ProductLineUiModule = {
     host.bindClick("accept", () =>
       host.change("article.accept", { accept: true }, { savedVersion: true, message: "稿件已验收" }),
     );
+    host.bindClick("accept-and-approve", async () => {
+      const rev = host.getState().snapshot.active?.revisionId?.slice(0, 8) ?? "";
+      const confirmed = await host.modal.confirm({
+        title: "验收通过并批准交稿",
+        message: `确认验收通过当前修订 ${rev}，并立即批准用于本地 Markdown 交稿导出？后台将依次写入验收与批准两条正式记录。`,
+        confirmLabel: "验收并批准交稿",
+      });
+      if (!confirmed) return;
+      await host.change("article.accept", { accept: true }, { savedVersion: true });
+      await host.change("approval.decide", { confirmed: true }, { message: "已完成验收并批准交稿" });
+    });
     host.bindClick("reject", async () => {
       const reason = await host.modal.prompt({
         title: "验收退回",
@@ -142,6 +170,20 @@ export const toutiaoUiModule: ProductLineUiModule = {
         const hasDraft = Boolean(active.revisionId);
         const locked = active.state === "已验收" || active.state === "已交稿";
 
+        // Update linear stepper state
+        const stepper = document.getElementById("toutiao-stepper");
+        if (stepper) {
+          const stepIndex =
+            active.state === "已交稿" ? 3 : active.state === "已验收" ? 2 : active.state === "待验收" ? 1 : 0;
+          const stepKeys = ["qa", "accept", "deliver"] as const;
+          stepKeys.forEach((stepKey, idx) => {
+            const item = stepper.querySelector<HTMLElement>(`[data-step="${stepKey}"]`);
+            if (!item) return;
+            item.classList.toggle("is-done", idx < stepIndex);
+            item.classList.toggle("is-active", idx === Math.min(stepIndex, 2));
+          });
+        }
+
         const renameTitleInput = renameForm.elements.namedItem("title") as HTMLInputElement;
         renameForm.hidden = active.mode === "micro" || locked;
         if (renameForm.dataset.title !== active.title) {
@@ -158,6 +200,31 @@ export const toutiaoUiModule: ProductLineUiModule = {
             new Option("套用标题候选", ""),
             ...plannedTitles.map((title) => new Option(title, title)),
           );
+        }
+
+        // U03: Show adopt-candidate-QA bar whenever a run has candidate QA and article is awaiting QA
+        const candidateQaRun = snapshot.runs?.find((r) => Boolean(r.candidateQa || r.candidateQaReport));
+        const adoptBar = document.getElementById("toutiao-adopt-bar");
+        if (adoptBar) {
+          const canAdoptQa = Boolean(
+            candidateQaRun && hasDraft && !locked && (active.state === "初稿待改" || active.state === "验收退回"),
+          );
+          adoptBar.hidden = !canAdoptQa;
+          const adoptBtn = document.getElementById("qa-adopt") as HTMLButtonElement | null;
+          if (adoptBtn && candidateQaRun) {
+            let parsed: CandidateQaReport | undefined = candidateQaRun.candidateQaReport ?? undefined;
+            if (!parsed && candidateQaRun.candidateQa) {
+              try {
+                parsed = JSON.parse(candidateQaRun.candidateQa) as CandidateQaReport;
+              } catch {
+                parsed = undefined;
+              }
+            }
+            adoptBtn.disabled = !canAdoptQa;
+            adoptBtn.textContent = parsed
+              ? `采用候选质检报告（${parsed.overall} 分）`
+              : "采用候选质检报告";
+          }
         }
 
         const report = snapshot.report;
@@ -209,10 +276,18 @@ export const toutiaoUiModule: ProductLineUiModule = {
         byId<HTMLButtonElement>("qa-submit").disabled = !hasDraft || locked;
         byId<HTMLButtonElement>("refine").disabled = !hasDraft || active.state !== "初稿待改" || active.qaRounds >= QA_REFINEMENT_LIMIT;
         const acceptDisabled = active.state !== "待验收";
-        byId<HTMLButtonElement>("accept").disabled = acceptDisabled;
+        const acceptAndApproveBtn = document.getElementById("accept-and-approve") as HTMLButtonElement | null;
+        if (acceptAndApproveBtn) {
+          acceptAndApproveBtn.hidden = active.state !== "待验收";
+          acceptAndApproveBtn.disabled = acceptDisabled;
+        }
+        const acceptBtn = byId<HTMLButtonElement>("accept");
+        acceptBtn.disabled = acceptDisabled;
+        acceptBtn.hidden = Boolean(acceptAndApproveBtn);
         byId<HTMLButtonElement>("reject").disabled = acceptDisabled;
 
         const approveBtn = byId<HTMLButtonElement>("approve");
+        approveBtn.hidden = active.state !== "已验收" || Boolean(snapshot.approved);
         approveBtn.disabled = active.state !== "已验收" || Boolean(snapshot.approved);
         approveBtn.textContent = snapshot.approved ? "已批准交稿" : "批准交稿";
 

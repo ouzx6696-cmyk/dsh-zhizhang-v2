@@ -70,7 +70,7 @@ test("applyWorkbench serves Next-Gen HTTP routes, static assets, security header
       assert.equal(diag.body.result.version, packageInfo.version);
       assert.equal(diag.body.result.schemaId, "zhizhang/3.0");
       assert.equal(diag.body.result.agentToolsRegistered, true);
-      assert.equal(diag.body.result.agentToolCount, 23);
+      assert.equal(diag.body.result.agentToolCount, 27);
       assert.equal(diag.body.result.systemPromptRegistered, true);
       assert.equal(diag.body.result.systemPromptError, null);
       assert.equal(JSON.stringify(diag.body).includes(dataDirectory), false);
@@ -85,7 +85,7 @@ test("applyWorkbench serves Next-Gen HTTP routes, static assets, security header
   });
 });
 
-test("declarative Agent tools register 23 strict sorted tools (3 core + 18 Fanqie + 2 Toutiao) and degrade gracefully without systemPrompt", async () => {
+test("declarative Agent tools register 27 strict sorted tools (3 core + 22 Fanqie + 2 Toutiao) with host:'independent' and degrade gracefully without systemPrompt", async () => {
   await withTempDir("zhizhang-tools-", async (dataDirectory) => {
     const toolReg = createStrictToolRegistrar();
     const host = createMockDsHHost({ tools: toolReg });
@@ -94,13 +94,16 @@ test("declarative Agent tools register 23 strict sorted tools (3 core + 18 Fanqi
     try {
       const diag = await host.getDiag();
       assert.equal(diag.body.result.systemPromptRegistered, false);
-      assert.equal(diag.body.result.agentToolCount, 23);
+      assert.equal(diag.body.result.agentToolCount, 27);
 
       const registeredOrder = toolReg.tools.map((t) => t.name);
       const sortedNames = [...registeredOrder].sort();
       assert.deepEqual(registeredOrder, sortedNames, "DsH Agent tools must register in deterministic sorted order for KV-cache stability");
       assert.deepEqual(registeredOrder, [
+        "zhizhang_blueprint_check",
+        "zhizhang_capacity",
         "zhizhang_check_conflicts",
+        "zhizhang_check_hygiene",
         "zhizhang_create_structure",
         "zhizhang_diagnose_chapter",
         "zhizhang_ingest_preview",
@@ -110,6 +113,7 @@ test("declarative Agent tools register 23 strict sorted tools (3 core + 18 Fanqi
         "zhizhang_patch_paragraphs",
         "zhizhang_plan_chapter",
         "zhizhang_plan_toutiao_article",
+        "zhizhang_propose_flavor",
         "zhizhang_propose_foreshadow",
         "zhizhang_propose_material_bundle",
         "zhizhang_propose_setting",
@@ -125,9 +129,10 @@ test("declarative Agent tools register 23 strict sorted tools (3 core + 18 Fanqi
         "zhizhang_submit_draft",
       ]);
 
-      // Upstream wire objects must never leak non-standard proposalOnly keys and must keep sorted property keys
+      // Upstream wire objects must never leak non-standard proposalOnly keys, must declare host:'independent', and must keep sorted property keys
       for (const tool of toolReg.tools) {
         assert.equal("proposalOnly" in tool, false, `Tool ${tool.name} leaked non-standard proposalOnly key`);
+        assert.equal(tool.host, "independent", `Tool ${tool.name} must declare host: "independent" for DSH 0.3/0.4`);
         const propKeys = Object.keys(tool.parameters.properties);
         assert.deepEqual(propKeys, [...propKeys].sort(), `Tool ${tool.name} properties must be canonically sorted`);
       }
@@ -139,6 +144,7 @@ test("declarative Agent tools register 23 strict sorted tools (3 core + 18 Fanqi
         "zhizhang_patch_paragraphs",
         "zhizhang_plan_chapter",
         "zhizhang_plan_toutiao_article",
+        "zhizhang_propose_flavor",
         "zhizhang_propose_foreshadow",
         "zhizhang_propose_material_bundle",
         "zhizhang_propose_setting",
@@ -179,7 +185,7 @@ test("declarative Agent tools register 23 strict sorted tools (3 core + 18 Fanqi
   });
 });
 
-test("dsh-tools-adapter supports DsH flat parameter DSL and client slot mounts settings.plugins.tab", () => {
+test("dsh-tools-adapter supports DsH flat parameter DSL and client slot mounts plugins.bundle.settings", () => {
   const schema = defineParameters(
     {
       projectId: { type: "string", description: "项目 ID" },
@@ -206,9 +212,10 @@ test("dsh-tools-adapter supports DsH flat parameter DSL and client slot mounts s
     { parameterFormat: "dsh-flat" },
   );
   assert.equal("proposalOnly" in flatTool, false);
+  assert.equal(flatTool.host, "independent");
   assert.equal(flatTool.parameters.projectId.required, true);
 
-  // Client slot registration covers main, sidebar.panellist, conversation.view, and settings.plugins.tab
+  // Client slot registration covers main, sidebar.panellist, conversation.view, and plugins.bundle.settings
   const registered = [];
   const fakeReact = {
     useRef: (value) => ({ current: value }),
@@ -230,9 +237,9 @@ test("dsh-tools-adapter supports DsH flat parameter DSL and client slot mounts s
   registerWorkbenchSlots(fakeCtx, fakeReact);
   assert.deepEqual(
     registered.map((item) => item.descriptor.name),
-    ["main", "sidebar.panellist", "conversation.view", "settings.plugins.tab"],
+    ["main", "sidebar.panellist", "conversation.view", "plugins.bundle.settings"],
   );
-  const settingsSlot = registered.find((item) => item.descriptor.name === "settings.plugins.tab");
+  const settingsSlot = registered.find((item) => item.descriptor.name === "plugins.bundle.settings");
   assert.equal(
     settingsSlot.rendered.props.src,
     "https://dsh.example.com/sub/api/zhizhang/workbench?view=settings",

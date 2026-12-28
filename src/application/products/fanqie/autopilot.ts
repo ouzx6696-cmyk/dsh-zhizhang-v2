@@ -22,7 +22,7 @@ import {
 } from "../../../domain/fanqie/index.ts";
 import { anchor } from "../../../domain/shared/index.ts";
 import { stmt, type SqliteParameter } from "../../../storage/index.ts";
-import { SHARED_WORKBENCH_SYSTEM_KERNEL } from "../../../workflow/cache-layer.ts";
+import { FANQIE_SYSTEM_KERNEL } from "../../../workflow/cache-layer.ts";
 import { assertStageOutput, WRITING_STAGE_IDS, type SingleShotLlmCaller } from "../../../workflow/writing-stages.ts";
 import { count, invalid, optionalText, refuse, requiredRow, text, type DocumentRow, type Input, type WorkspaceContext } from "../../context.ts";
 import { previousChapter, resolveContinuation } from "../../continuation.ts";
@@ -30,6 +30,7 @@ import { stageDraftCandidate } from "../../draft-candidate.ts";
 import { buildFanqieFrozenContext, buildFanqieLayeredPayload, buildFanqieSharedLayeredPrefix } from "./context.ts";
 import { loadProjectControls } from "./controls.ts";
 import { insertObservationsBatch, loadSlopConfig } from "./diagnostics.ts";
+import { inspectBodyHygiene } from "./hygiene-service.ts";
 import { recordTechniqueOutcome } from "./library.ts";
 import { createManualProposal } from "./proposal-decide.ts";
 import { approvedFacts, assertFanqieProject } from "./shared.ts";
@@ -462,7 +463,7 @@ function diagnoseChapterDraft(
     }
   }
 
-  return diagnoseChapterOffline(doc.id, body, {
+  const offline = diagnoseChapterOffline(doc.id, body, {
     chapterIndex,
     targetLength,
     pacingTier: controls.pacingTier,
@@ -473,6 +474,13 @@ function diagnoseChapterDraft(
     hiddenFacts,
     viewpoint,
   });
+  const hygiene = inspectBodyHygiene(ctx, doc.projectId, body, {
+    documentId: doc.id,
+    targetLength,
+    strict: true,
+    strictFlavor: true,
+  });
+  return { ...offline, hygiene };
 }
 
 function numberParagraphs(body: string): string {
@@ -677,7 +685,7 @@ export async function runAutopilotBatch(
       ]);
       const beatRaw = await deps.caller.complete({
         phase: "beatPlan",
-        system: SHARED_WORKBENCH_SYSTEM_KERNEL,
+        system: FANQIE_SYSTEM_KERNEL,
         prompt: beatLayered.dynamicTail,
         layered: beatLayered,
       });
@@ -753,7 +761,7 @@ export async function runAutopilotBatch(
       const writeLayered = buildFanqieLayeredPayload(shared, "write", writeSections);
       const generated = await deps.caller.complete({
         phase: "write",
-        system: SHARED_WORKBENCH_SYSTEM_KERNEL,
+        system: FANQIE_SYSTEM_KERNEL,
         prompt: writeLayered.dynamicTail,
         layered: writeLayered,
       });
@@ -831,7 +839,7 @@ export async function runAutopilotBatch(
       scoreAfter: initialScore,
       tokensUsed: 0,
       cacheHitRate: null,
-      summary: `综合分 ${initialScore} · 章末钩子 ${diag.qualityV2?.endingHookScore ?? 0} · AI味 ${diag.aiSlop.severity} · 越权疑点 ${diag.qualityV2?.povLeakWarnings.length ?? 0}`,
+      summary: `卫生硬伤 ${diag.hygiene.mechanicalHard.length + diag.hygiene.hard.length} · 生命力提示 ${diag.hygiene.vitality.length} · 硬破味 ${diag.hygiene.flavorHardCount} · 越权疑点 ${diag.qualityV2?.povLeakWarnings.length ?? 0} · 参考分 ${initialScore}`,
       error: null,
     });
 
@@ -841,12 +849,12 @@ export async function runAutopilotBatch(
     try {
       const reviewLayered = buildFanqieLayeredPayload(shared, "chapterReview", [
         `### 待审章节：《${doc.title}》`,
-        `### 本地 Quality v2 诊断信号\n综合分 ${initialScore}；章末钩子 ${diag.qualityV2?.endingHookScore ?? 0}；AI套话命中 ${diag.aiSlop.totalHits}；段首复读 ${diag.qualityV2?.paragraphLeadRepetitions.length ?? 0}；视角疑点 ${diag.qualityV2?.povLeakWarnings.length ?? 0}`,
+        `### 本地卫生 20 码与诊断信号\n轨一硬伤 ${diag.hygiene.mechanicalHard.length + diag.hygiene.hard.length}（${[...diag.hygiene.mechanicalHard, ...diag.hygiene.hard].map((f) => f.code).join("、") || "无"}）；轨二生命力 ${diag.hygiene.vitality.length}；硬破味 ${diag.hygiene.flavorHardCount}；视角疑点 ${diag.qualityV2?.povLeakWarnings.length ?? 0}；参考综合分 ${initialScore}`,
         `### 章节正文\n${draftBody}`,
       ]);
       const reviewRaw = await deps.caller.complete({
         phase: "chapterReview",
-        system: SHARED_WORKBENCH_SYSTEM_KERNEL,
+        system: FANQIE_SYSTEM_KERNEL,
         prompt: reviewLayered.dynamicTail,
         layered: reviewLayered,
       });
@@ -916,11 +924,16 @@ export async function runAutopilotBatch(
     let lastRefineError = "";
     const highSeverityReview = () =>
       reviewObs.filter((o) => o.severity === "error" && (o.dimension === "ooc" || o.dimension === "continuity"));
+    const hasHardHygiene = () =>
+      diag.hygiene.mechanicalHard.length > 0 ||
+      diag.hygiene.hard.length > 0 ||
+      diag.hygiene.flavorHardCount > 0;
     const needsRefine = () =>
-      currentScore < QUALITY_TARGET_SCORE ||
+      hasHardHygiene() ||
       diag.aiSlop.severity === "high" ||
       (diag.qualityV2?.povLeakWarnings.length ?? 0) > 0 ||
-      highSeverityReview().length > 0;
+      highSeverityReview().length > 0 ||
+      currentScore < QUALITY_TARGET_SCORE;
 
     while (needsRefine() && chapterRefineRound < QA_REFINEMENT_LIMIT) {
       if (deps.signal.aborted) break;
@@ -929,17 +942,22 @@ export async function runAutopilotBatch(
       updateBatchState(ctx, deps.batchId, { currentStep: "surgical_refine", tokensSpent, refineRoundsUsed });
 
       const issueLines: string[] = [];
+      for (const f of [...diag.hygiene.mechanicalHard, ...diag.hygiene.hard]) {
+        const samples = (f.samples ?? []).slice(0, 3).map((s) => `「${s}」`).join("、");
+        issueLines.push(`- [轨一硬伤/${f.code}] ${f.message}${samples ? `（示例：${samples}）` : ""}｜修法：${f.fixTip}｜保留边界：${f.keepBoundary}`);
+      }
+      for (const f of diag.hygiene.vitality.filter((v) => v.code === "flavor_clash" || v.severity === "hard").slice(0, 4)) {
+        const samples = (f.samples ?? []).slice(0, 3).map((s) => `「${s}」`).join("、");
+        issueLines.push(`- [风味与气口/${f.code}] ${f.message}${samples ? `（示例：${samples}）` : ""}｜修法：${f.fixTip}`);
+      }
       for (const warn of diag.qualityV2?.povLeakWarnings ?? []) {
         issueLines.push(`- [P${warn.paragraphIndex}] 疑似视角越权：提及未获知设定「${warn.entityName}」（${warn.matchedTerm}）`);
       }
       for (const rep of diag.qualityV2?.paragraphLeadRepetitions ?? []) {
         issueLines.push(`- 段落 [${rep.paragraphs.map((p) => `P${p}`).join(", ")}] 开头重复「${rep.lead}」`);
       }
-      if (diag.qualityV2?.endingHookStatus === "warn") {
-        issueLines.push(`- 尾段章末钩子偏弱：${diag.qualityV2.endingHookSummary}`);
-      }
       for (const hit of diag.aiSlop.hits.slice(0, 6)) {
-        issueLines.push(`- [P${hit.paragraphIndex}] 存在 AI 高频套话「${hit.phrase}」`);
+        issueLines.push(`- [P${hit.paragraphIndex}] 存在高频套话「${hit.phrase}」`);
       }
       for (const obs of reviewObs.slice(0, 6)) {
         issueLines.push(`- [${obs.dimension}/${obs.severity}] ${obs.quote ? `「${obs.quote}」→ ` : ""}${obs.suggestion}`);
@@ -948,12 +966,12 @@ export async function runAutopilotBatch(
       try {
         const patchLayered = buildFanqieLayeredPayload(shared, "surgicalPatch", [
           `### 外科手术式段落精修（第 ${chapterRefineRound}/${QA_REFINEMENT_LIMIT} 轮）：《${doc.title}》`,
-          `### 待修复问题清单\n${issueLines.join("\n") || "请提升章末钩子与段落节奏"}`,
+          `### 待修复问题清单\n${issueLines.join("\n") || "请消除硬伤并顺滑段落气口"}`,
           `### 带段落编号的正文\n${numberParagraphs(draftBody)}`,
         ]);
         const patchRaw = await deps.caller.complete({
           phase: "surgicalPatch",
-          system: SHARED_WORKBENCH_SYSTEM_KERNEL,
+          system: FANQIE_SYSTEM_KERNEL,
           prompt: patchLayered.dynamicTail,
           layered: patchLayered,
         });
@@ -1055,18 +1073,22 @@ export async function runAutopilotBatch(
           remainingHigh.map((o) => `[${o.dimension}] ${o.suggestion}`),
         );
       }
-      if (currentScore < QUALITY_REDLINE_FLOOR) {
+      // D3: Track 1 hard findings + mechanical hard + hard flavor clash drive autopilot redline.
+      // Golden-Three / composite score is advisory only (no longer triggers redline pause).
+      if (hasHardHygiene()) {
+        const hardFindings = [...diag.hygiene.mechanicalHard, ...diag.hygiene.hard];
+        const details = [
+          ...hardFindings.map((f) => `[${f.code}] ${f.message}${f.fixTip ? `（修法：${f.fixTip}）` : ""}`),
+          ...(diag.hygiene.flavorHardCount > 0 ? [`[flavor_clash] 命中 ${diag.hygiene.flavorHardCount} 处风味契约硬破味词`] : []),
+        ];
         return pauseForRedLine(
-          "quality_below_floor",
+          "hygiene_hard",
           doc,
-          `历经 ${chapterRefineRound} 轮外科手术精修后综合分仍为 ${currentScore}（低于红线 ${QUALITY_REDLINE_FLOOR}），已暂停等待人工调优。`,
-          [
-            `黄金三章/结构分：${diag.goldenThree.overallScore}`,
-            `章末钩子分：${diag.qualityV2?.endingHookScore ?? 0}`,
-            `AI 味密度：${diag.aiSlop.densityPer1000Chars}/千字`,
-          ],
+          `历经 ${chapterRefineRound} 轮精修后仍存在 ${hardFindings.length} 项轨一硬伤与 ${diag.hygiene.flavorHardCount} 处硬破味，已红线暂停等待人工调优。`,
+          details,
         );
       }
+      void QUALITY_REDLINE_FLOOR;
       return null;
     }
 
@@ -1118,7 +1140,7 @@ export async function runAutopilotBatch(
       ]);
       const syncRaw = await deps.caller.complete({
         phase: "factSync",
-        system: SHARED_WORKBENCH_SYSTEM_KERNEL,
+        system: FANQIE_SYSTEM_KERNEL,
         prompt: syncLayered.dynamicTail,
         layered: syncLayered,
       });

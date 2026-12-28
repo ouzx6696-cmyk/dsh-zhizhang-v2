@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Zhizhang workbench",
-    "description": "Manage Fanqie chapters and Toutiao articles. Compare candidate drafts, review revisions, and export accepted articles."
+    "description": "Sidebar -> Zhizhang. Manage Fanqie novels and Toutiao articles with paragraph diff adoption, hygiene checks, review gates, and export."
   }
 }

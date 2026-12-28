@@ -25,22 +25,54 @@ import { approvedFacts, assertFanqieProject, optionalNullableId, reorderRelation
 
 function loadVolumes(ctx: WorkspaceContext, projectId: string): VolumeDto[] {
   return stmt(ctx.db, `
-    SELECT id, project_id AS projectId, title, goal, summary, sort_order AS sortOrder, created_at AS createdAt
+    SELECT id, project_id AS projectId, title, goal, summary,
+      core_hook AS coreHook, irreversible_change AS irreversibleChange, book_eye AS bookEye,
+      sort_order AS sortOrder, created_at AS createdAt
     FROM author_volumes
     WHERE project_id = ?
     ORDER BY sort_order ASC, rowid ASC;
   `).all(projectId) as VolumeDto[];
 }
 
+interface RawActRow {
+  readonly id: string;
+  readonly projectId: string;
+  readonly volumeId: string;
+  readonly title: string;
+  readonly goal: string;
+  readonly summary: string;
+  readonly arcGoal: string;
+  readonly arcSummary: string;
+  readonly pacingTemplate: string;
+  readonly motiveMatrix: string;
+  readonly stateContract: string;
+  readonly isVolumeFinale: number;
+  readonly actType: string;
+  readonly summaryThroughDocumentId: string | null;
+  readonly sortOrder: number;
+  readonly createdAt: number;
+}
+
+function toActDto(row: RawActRow): ActDto {
+  return {
+    ...row,
+    isVolumeFinale: row.isVolumeFinale === 1,
+  };
+}
+
 function loadActs(ctx: WorkspaceContext, projectId: string): ActDto[] {
-  return stmt(ctx.db, `
+  const rows = stmt(ctx.db, `
     SELECT id, project_id AS projectId, volume_id AS volumeId, title, goal, summary,
       arc_goal AS arcGoal, arc_summary AS arcSummary, pacing_template AS pacingTemplate,
+      motive_matrix AS motiveMatrix, state_contract AS stateContract,
+      is_volume_finale AS isVolumeFinale, act_type AS actType,
+      summary_through_document_id AS summaryThroughDocumentId,
       sort_order AS sortOrder, created_at AS createdAt
     FROM author_acts
     WHERE project_id = ?
     ORDER BY sort_order ASC, rowid ASC;
-  `).all(projectId) as ActDto[];
+  `).all(projectId) as readonly RawActRow[];
+  return rows.map(toActDto);
 }
 
 function loadTreeChapters(ctx: WorkspaceContext, projectId: string) {
@@ -210,6 +242,9 @@ export function createVolume(ctx: WorkspaceContext, input: Input): VolumeDto {
   const title = text(input, "title").trim();
   const goal = optionalText(input, "goal") ?? "";
   const summary = optionalText(input, "summary") ?? "";
+  const coreHook = optionalText(input, "coreHook") ?? "";
+  const irreversibleChange = optionalText(input, "irreversibleChange") ?? "";
+  const bookEye = optionalText(input, "bookEye") ?? "";
   return ctx.atomic(() => {
     const maxRow = stmt(ctx.db, "SELECT COALESCE(MAX(sort_order), 0) AS maxOrder FROM author_volumes WHERE project_id = ?;")
       .get(projectId) as { maxOrder: number };
@@ -217,11 +252,12 @@ export function createVolume(ctx: WorkspaceContext, input: Input): VolumeDto {
     const id = randomUUID();
     const createdAt = Date.now();
     stmt(ctx.db, `
-      INSERT INTO author_volumes (id, project_id, title, goal, summary, sort_order, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?);
-    `).run(id, projectId, title, goal, summary, sortOrder, createdAt);
+      INSERT INTO author_volumes (
+        id, project_id, title, goal, summary, core_hook, irreversible_change, book_eye, sort_order, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    `).run(id, projectId, title, goal, summary, coreHook, irreversibleChange, bookEye, sortOrder, createdAt);
     ctx.event(projectId, "chapter", "volume.created", { volumeId: id, title, sortOrder });
-    return { id, projectId, title, goal, summary, sortOrder, createdAt };
+    return { id, projectId, title, goal, summary, coreHook, irreversibleChange, bookEye, sortOrder, createdAt };
   });
 }
 
@@ -232,7 +268,9 @@ export function updateVolume(ctx: WorkspaceContext, input: Input): VolumeDto {
   return ctx.atomic(() => {
     const existing = requiredRow<VolumeDto>(
       stmt(ctx.db, `
-        SELECT id, project_id AS projectId, title, goal, summary, sort_order AS sortOrder, created_at AS createdAt
+        SELECT id, project_id AS projectId, title, goal, summary,
+          core_hook AS coreHook, irreversible_change AS irreversibleChange, book_eye AS bookEye,
+          sort_order AS sortOrder, created_at AS createdAt
         FROM author_volumes WHERE id = ? AND project_id = ?;
       `).get(volumeId, projectId),
       "volume",
@@ -241,14 +279,28 @@ export function updateVolume(ctx: WorkspaceContext, input: Input): VolumeDto {
     const title = input.title !== undefined ? text(input, "title").trim() : existing.title;
     const goal = input.goal !== undefined ? (optionalText(input, "goal") ?? "") : existing.goal;
     const summary = input.summary !== undefined ? (optionalText(input, "summary") ?? "") : existing.summary;
+    const coreHook = input.coreHook !== undefined ? (optionalText(input, "coreHook") ?? "") : (existing.coreHook ?? "");
+    const irreversibleChange = input.irreversibleChange !== undefined
+      ? (optionalText(input, "irreversibleChange") ?? "")
+      : (existing.irreversibleChange ?? "");
+    const bookEye = input.bookEye !== undefined ? (optionalText(input, "bookEye") ?? "") : (existing.bookEye ?? "");
     const sortOrder = input.sortOrder !== undefined ? count(input, "sortOrder") : existing.sortOrder;
 
-    stmt(ctx.db, "UPDATE author_volumes SET title = ?, goal = ?, summary = ?, sort_order = ? WHERE id = ?;")
-      .run(title, goal, summary, sortOrder, volumeId);
+    stmt(ctx.db, `
+      UPDATE author_volumes
+      SET title = ?, goal = ?, summary = ?, core_hook = ?, irreversible_change = ?, book_eye = ?, sort_order = ?
+      WHERE id = ?;
+    `).run(title, goal, summary, coreHook, irreversibleChange, bookEye, sortOrder, volumeId);
 
     if (title !== existing.title) {
       ctx.event(projectId, "chapter", "volume.renamed", { volumeId, title });
-    } else if (goal !== existing.goal || summary !== existing.summary) {
+    } else if (
+      goal !== existing.goal
+      || summary !== existing.summary
+      || coreHook !== (existing.coreHook ?? "")
+      || irreversibleChange !== (existing.irreversibleChange ?? "")
+      || bookEye !== (existing.bookEye ?? "")
+    ) {
       ctx.event(projectId, "chapter", "volume.updated", { volumeId, title });
     }
     if (sortOrder !== existing.sortOrder) {
@@ -262,7 +314,7 @@ export function updateVolume(ctx: WorkspaceContext, input: Input): VolumeDto {
         input,
       );
     }
-    return { ...existing, title, goal, summary, sortOrder };
+    return { ...existing, title, goal, summary, coreHook, irreversibleChange, bookEye, sortOrder };
   });
 }
 
@@ -295,6 +347,11 @@ export function createAct(ctx: WorkspaceContext, input: Input): ActDto {
   const arcSummary = optionalText(input, "arcSummary") ?? optionalText(input, "summary") ?? "";
   const summary = optionalText(input, "summary") ?? arcSummary;
   const pacingTemplate = optionalText(input, "pacingTemplate") ?? "";
+  const motiveMatrix = optionalText(input, "motiveMatrix") ?? "";
+  const stateContract = optionalText(input, "stateContract") ?? "";
+  const isVolumeFinale = input.isVolumeFinale === true;
+  const actType = optionalText(input, "actType") ?? "";
+  const summaryThroughDocumentId = optionalNullableId(input, "summaryThroughDocumentId") ?? null;
   return ctx.atomic(() => {
     requiredRow(
       stmt(ctx.db, "SELECT id FROM author_volumes WHERE id = ? AND project_id = ?;").get(volumeId, projectId),
@@ -308,11 +365,47 @@ export function createAct(ctx: WorkspaceContext, input: Input): ActDto {
     const createdAt = Date.now();
     stmt(ctx.db, `
       INSERT INTO author_acts (
-        id, project_id, volume_id, title, goal, summary, arc_goal, arc_summary, pacing_template, sort_order, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-    `).run(id, projectId, volumeId, title, goal, summary, arcGoal, arcSummary, pacingTemplate, sortOrder, createdAt);
+        id, project_id, volume_id, title, goal, summary, arc_goal, arc_summary, pacing_template,
+        motive_matrix, state_contract, is_volume_finale, act_type, summary_through_document_id,
+        sort_order, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    `).run(
+      id,
+      projectId,
+      volumeId,
+      title,
+      goal,
+      summary,
+      arcGoal,
+      arcSummary,
+      pacingTemplate,
+      motiveMatrix,
+      stateContract,
+      isVolumeFinale ? 1 : 0,
+      actType,
+      summaryThroughDocumentId,
+      sortOrder,
+      createdAt,
+    );
     ctx.event(projectId, "chapter", "act.created", { actId: id, volumeId, title, sortOrder });
-    return { id, projectId, volumeId, title, goal, summary, arcGoal, arcSummary, pacingTemplate, sortOrder, createdAt };
+    return {
+      id,
+      projectId,
+      volumeId,
+      title,
+      goal,
+      summary,
+      arcGoal,
+      arcSummary,
+      pacingTemplate,
+      motiveMatrix,
+      stateContract,
+      isVolumeFinale,
+      actType,
+      summaryThroughDocumentId,
+      sortOrder,
+      createdAt,
+    };
   });
 }
 
@@ -321,15 +414,20 @@ export function updateAct(ctx: WorkspaceContext, input: Input): ActDto {
   assertFanqieProject(ctx, projectId);
   const actId = text(input, "actId");
   return ctx.atomic(() => {
-    const existing = requiredRow<ActDto>(
-      stmt(ctx.db, `
-        SELECT id, project_id AS projectId, volume_id AS volumeId, title, goal, summary,
-          arc_goal AS arcGoal, arc_summary AS arcSummary, pacing_template AS pacingTemplate,
-          sort_order AS sortOrder, created_at AS createdAt
-        FROM author_acts WHERE id = ? AND project_id = ?;
-      `).get(actId, projectId),
-      "act",
-      actId,
+    const existing = toActDto(
+      requiredRow<RawActRow>(
+        stmt(ctx.db, `
+          SELECT id, project_id AS projectId, volume_id AS volumeId, title, goal, summary,
+            arc_goal AS arcGoal, arc_summary AS arcSummary, pacing_template AS pacingTemplate,
+            motive_matrix AS motiveMatrix, state_contract AS stateContract,
+            is_volume_finale AS isVolumeFinale, act_type AS actType,
+            summary_through_document_id AS summaryThroughDocumentId,
+            sort_order AS sortOrder, created_at AS createdAt
+          FROM author_acts WHERE id = ? AND project_id = ?;
+        `).get(actId, projectId),
+        "act",
+        actId,
+      ),
     );
     const title = input.title !== undefined ? text(input, "title").trim() : existing.title;
     const goal = input.goal !== undefined ? (optionalText(input, "goal") ?? "") : existing.goal;
@@ -337,13 +435,36 @@ export function updateAct(ctx: WorkspaceContext, input: Input): ActDto {
     const arcGoal = input.arcGoal !== undefined ? (optionalText(input, "arcGoal") ?? "") : (existing.arcGoal ?? goal);
     const arcSummary = input.arcSummary !== undefined ? (optionalText(input, "arcSummary") ?? "") : (existing.arcSummary ?? summary);
     const pacingTemplate = input.pacingTemplate !== undefined ? (optionalText(input, "pacingTemplate") ?? "") : (existing.pacingTemplate ?? "");
+    const motiveMatrix = input.motiveMatrix !== undefined ? (optionalText(input, "motiveMatrix") ?? "") : (existing.motiveMatrix ?? "");
+    const stateContract = input.stateContract !== undefined ? (optionalText(input, "stateContract") ?? "") : (existing.stateContract ?? "");
+    const isVolumeFinale = input.isVolumeFinale !== undefined ? input.isVolumeFinale === true : (existing.isVolumeFinale ?? false);
+    const actType = input.actType !== undefined ? (optionalText(input, "actType") ?? "") : (existing.actType ?? "");
+    const summaryThroughDocumentId = input.summaryThroughDocumentId !== undefined
+      ? (optionalNullableId(input, "summaryThroughDocumentId") ?? null)
+      : (existing.summaryThroughDocumentId ?? null);
     const sortOrder = input.sortOrder !== undefined ? count(input, "sortOrder") : existing.sortOrder;
 
     stmt(ctx.db, `
       UPDATE author_acts
-      SET title = ?, goal = ?, summary = ?, arc_goal = ?, arc_summary = ?, pacing_template = ?, sort_order = ?
+      SET title = ?, goal = ?, summary = ?, arc_goal = ?, arc_summary = ?, pacing_template = ?,
+          motive_matrix = ?, state_contract = ?, is_volume_finale = ?, act_type = ?,
+          summary_through_document_id = ?, sort_order = ?
       WHERE id = ?;
-    `).run(title, goal, summary, arcGoal, arcSummary, pacingTemplate, sortOrder, actId);
+    `).run(
+      title,
+      goal,
+      summary,
+      arcGoal,
+      arcSummary,
+      pacingTemplate,
+      motiveMatrix,
+      stateContract,
+      isVolumeFinale ? 1 : 0,
+      actType,
+      summaryThroughDocumentId,
+      sortOrder,
+      actId,
+    );
     if (
       title !== existing.title ||
       goal !== existing.goal ||
@@ -351,6 +472,11 @@ export function updateAct(ctx: WorkspaceContext, input: Input): ActDto {
       arcGoal !== (existing.arcGoal ?? "") ||
       arcSummary !== (existing.arcSummary ?? "") ||
       pacingTemplate !== (existing.pacingTemplate ?? "") ||
+      motiveMatrix !== (existing.motiveMatrix ?? "") ||
+      stateContract !== (existing.stateContract ?? "") ||
+      isVolumeFinale !== (existing.isVolumeFinale ?? false) ||
+      actType !== (existing.actType ?? "") ||
+      summaryThroughDocumentId !== (existing.summaryThroughDocumentId ?? null) ||
       sortOrder !== existing.sortOrder
     ) {
       ctx.event(projectId, "chapter", "act.updated", { actId, title });
@@ -366,7 +492,21 @@ export function updateAct(ctx: WorkspaceContext, input: Input): ActDto {
         input,
       );
     }
-    return { ...existing, title, goal, summary, arcGoal, arcSummary, pacingTemplate, sortOrder };
+    return {
+      ...existing,
+      title,
+      goal,
+      summary,
+      arcGoal,
+      arcSummary,
+      pacingTemplate,
+      motiveMatrix,
+      stateContract,
+      isVolumeFinale,
+      actType,
+      summaryThroughDocumentId,
+      sortOrder,
+    };
   });
 }
 

@@ -1,395 +1,463 @@
 <!doctype html>
 <html lang="zh-Hans">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="color-scheme" content="light dark">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>织章工作台</title>
-  <meta name="description" content="Author-controlled Fanqie and Toutiao writing workbench for DeepSeek Harness">
-  <meta property="og:title" content="织章工作台">
-  <meta property="og:description" content="Author-controlled Fanqie and Toutiao writing workbench for DeepSeek Harness">
-  <link rel="stylesheet" href="./workbench.css">
-  <script src="./workbench/main.js" type="module"></script>
+  <link rel="stylesheet" href="./workbench.css" />
 </head>
 <body>
-  <header class="top ui-navbar" data-ui="navbar">
+  <header class="top">
     <div class="top-left">
-      <a href="./workbench" class="brand">织章</a>
+      <a class="brand" href="./workbench" id="brand-home">织章</a>
       <span class="top-sep" aria-hidden="true">/</span>
-      <span id="breadcrumb" class="breadcrumb">未选择项目</span>
+      <span id="breadcrumb" class="breadcrumb">书房</span>
     </div>
-    <nav class="top-center" aria-label="工作区视图控制">
-      <div class="segmented workspace-views ui-navbar-tabs" role="tablist" aria-label="主工作区视图">
-        <button type="button" class="ui-navbar-tab active" data-ui="navbar-tab" data-workspace-view="writing" aria-selected="true">写作</button>
-        <button type="button" class="ui-navbar-tab" data-ui="navbar-tab" data-workspace-view="outline" aria-selected="false">卷幕大纲</button>
-        <button type="button" class="ui-navbar-tab" data-ui="navbar-tab" data-workspace-view="worldbook" aria-selected="false">设定库</button>
-        <button type="button" class="ui-navbar-tab" data-ui="navbar-tab" data-workspace-view="deconstruct" aria-selected="false">拆书库</button>
-        <button type="button" class="ui-navbar-tab" data-ui="navbar-tab" data-workspace-view="techniques" aria-selected="false">技法卡</button>
-        <button type="button" class="ui-navbar-tab" data-ui="navbar-tab" data-workspace-view="io" aria-selected="false">导入导出</button>
+
+    <nav class="top-center" aria-label="工作区视图切换">
+      <div class="segmented workspace-views" role="tablist" aria-label="主工作视图">
+        <button type="button" id="tab-ws-writing" role="tab" aria-controls="view-writing" data-workspace-view="writing" class="active" aria-selected="true">写作</button>
+        <button type="button" id="tab-ws-outline" role="tab" aria-controls="view-outline" data-workspace-view="outline" data-studio-only="true" aria-selected="false">卷幕大纲</button>
+        <button type="button" id="tab-ws-worldbook" role="tab" aria-controls="view-worldbook" data-workspace-view="worldbook" data-studio-only="true" aria-selected="false">设定库</button>
+        <button type="button" id="tab-ws-deconstruct" role="tab" aria-controls="view-deconstruct" data-workspace-view="deconstruct" data-studio-only="true" aria-selected="false">拆书库</button>
+        <button type="button" id="tab-ws-techniques" role="tab" aria-controls="view-techniques" data-workspace-view="techniques" data-studio-only="true" aria-selected="false">技法卡</button>
+        <button type="button" id="tab-ws-io" role="tab" aria-controls="view-io" data-workspace-view="io" aria-selected="false">导入导出</button>
       </div>
     </nav>
+
     <div class="top-actions">
-      <button id="quick-jump" type="button" class="ui-btn ui-btn--ghost ui-btn--sm nav-toggle" data-ui="button" title="快速跳转 (Ctrl/Cmd + K)">跳转</button>
-      <button id="global-search" type="button" class="ui-btn ui-btn--ghost ui-btn--sm nav-toggle" data-ui="button" title="全书检索 (Ctrl/Cmd + Shift + F)">检索</button>
-      <button id="navigation-toggle" type="button" class="ui-btn ui-btn--ghost ui-btn--sm nav-toggle" data-ui="button" aria-pressed="true">目录</button>
-      <button id="pipeline-toggle" type="button" class="ui-btn ui-btn--ghost ui-btn--sm nav-toggle" data-ui="button" aria-pressed="true">流程</button>
-      <button id="theme-toggle" type="button" class="ui-btn ui-btn--ghost ui-btn--sm nav-toggle" data-ui="button">外观</button>
-      <button id="save" type="button" class="ui-btn ui-btn--primary ui-btn--md primary" data-ui="button" hidden>保存正文</button>
+      <button type="button" id="pending-inbox-btn" class="nav-toggle" title="查看所有待我决定的事项" hidden>待决 <span id="pending-inbox-count" class="accent-count tabular">0</span></button>
+      <button type="button" id="quick-jump" class="nav-toggle" title="快速跳转 (Ctrl/Cmd + K)">跳转</button>
+      <button type="button" id="global-search" class="nav-toggle" title="全书检索 (Ctrl/Cmd + Shift + F)">检索</button>
+      <button type="button" id="navigation-toggle" class="nav-toggle" aria-pressed="true" aria-controls="navigation">目录</button>
+      <button type="button" id="pipeline-toggle" class="nav-toggle" aria-pressed="true" aria-controls="pipeline">流程</button>
+      <button type="button" id="theme-toggle" class="nav-toggle" aria-expanded="false" aria-controls="appearance-popover">外观</button>
+      <button id="save" type="button" class="nav-toggle" hidden disabled>保存</button>
     </div>
   </header>
 
-  <div class="layout" id="layout">
-    <aside aria-label="目录" id="navigation" class="sidebar sidebar-left">
-      <div class="sidebar-block">
-        <label for="projects" class="field-label ui-field-label">项目</label>
-        <select id="projects" class="ui-input ui-select" data-ui="input"><option value="">选择项目</option></select>
+  <div id="appearance-popover" class="appearance-popover" hidden></div>
+
+  <div id="layout" class="layout">
+    <aside id="navigation" class="sidebar sidebar-left" aria-label="作品与目录">
+      <section class="sidebar-block">
+        <h2 class="section-heading">作品</h2>
+        <select id="projects" aria-label="选择作品"></select>
         <details class="disclosure">
-          <summary>新建项目</summary>
+          <summary>新建作品</summary>
           <form id="new-project" class="stack-form">
-            <label>项目名称<input class="ui-input" data-ui="input" name="name" required maxlength="120" placeholder="例如：长风卷 / 产业观察"></label>
             <label>产品线
-              <select class="ui-input ui-select" data-ui="input" name="product">
-                <option value="fanqie">番茄连载</option>
-                <option value="toutiao">头条创作</option>
+              <select name="product">
+                <option value="fanqie">番茄长篇</option>
+                <option value="toutiao">今日头条</option>
               </select>
             </label>
-            <button type="submit" class="ui-btn ui-btn--primary ui-btn--md primary" data-ui="button">创建项目</button>
+            <label>作品名<input name="name" required placeholder="输入书名或专栏名" /></label>
+            <button type="submit" class="primary">创建</button>
           </form>
         </details>
-      </div>
+      </section>
 
-      <div id="document-tools" class="sidebar-block" hidden>
-        <h2 class="section-heading">稿件目录</h2>
+      <section class="sidebar-block sidebar-tree-block">
+        <h2 class="section-heading">目录</h2>
         <div id="tree-toolbar" class="tree-toolbar" hidden>
-          <input id="tree-filter" class="ui-input" data-ui="input" type="search" placeholder="筛选章名或摘要…" aria-label="筛选章节">
+          <input id="tree-filter" type="search" placeholder="筛选章节…" aria-label="筛选章节" />
           <div class="actions">
-            <button id="tree-new-volume" type="button" class="ui-btn ui-btn--secondary ui-btn--sm notice-dismiss" data-ui="button">+ 卷</button>
-            <button id="tree-open-outline" type="button" class="ui-btn ui-btn--secondary ui-btn--sm notice-dismiss" data-ui="button">管理卷幕</button>
+            <button type="button" id="tree-new-volume">新建卷</button>
+            <button type="button" id="tree-open-outline">大纲</button>
           </div>
         </div>
-        <nav id="documents" class="doc-list" aria-label="稿件列表"></nav>
-        <details class="disclosure">
-          <summary>新建稿件</summary>
-          <form id="new-document" class="stack-form">
-            <label>标题或章名<input name="title" maxlength="120" placeholder="微头条可留空"></label>
-            <output id="new-title-count" class="char-counter"></output>
-            <div id="article-options" hidden>
-              <label>体裁
-                <select name="mode">
-                  <option value="short">短图文</option>
-                  <option value="long">长图文</option>
-                  <option value="micro">微头条</option>
-                </select>
-              </label>
-              <label>内容线
-                <select name="line">
-                  <option>资讯线</option>
-                  <option>故事线</option>
-                </select>
-              </label>
-            </div>
-            <button type="submit" class="primary">创建稿件</button>
-          </form>
-        </details>
-      </div>
+        <div id="documents" class="doc-list" role="list"></div>
+        <div id="document-tools" hidden>
+          <details class="disclosure">
+            <summary>新建稿件 / 章节</summary>
+            <form id="new-document" class="stack-form">
+              <label>标题（微头条留空）<input name="title" placeholder="例如：第一章 雨夜旧案" /></label>
+              <output id="new-title-count" class="char-counter tabular"></output>
+              <div id="article-options" class="stack-form" hidden>
+                <label>体裁
+                  <select name="mode">
+                    <option value="short">短图文</option>
+                    <option value="long">长图文</option>
+                    <option value="micro">微头条</option>
+                  </select>
+                </label>
+                <label>内容线
+                  <select name="line">
+                    <option value="资讯线">资讯线</option>
+                    <option value="故事线">故事线</option>
+                  </select>
+                </label>
+              </div>
+              <button type="submit" class="primary">创建</button>
+            </form>
+          </details>
+        </div>
+      </section>
     </aside>
 
     <main class="canvas">
-      <div id="notice" class="notice" role="status" hidden>
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden>
         <span id="notice-text"></span>
-        <button id="notice-close" type="button" class="notice-dismiss" aria-label="关闭提示">关闭</button>
+        <button type="button" id="notice-close" class="notice-dismiss" aria-label="关闭提示">关闭</button>
       </div>
 
-      <div data-workspace-panel="writing">
-        <section id="empty" class="empty-stage">
-          <p class="eyebrow">DeepSeek Harness 作者工作台</p>
-          <h1>从这里落笔</h1>
-          <p class="lead">在左侧目录新建或打开一个番茄连载或头条创作项目，稿件修订、人物知情边界、候选差异对照与版本交稿均在同一工作台内闭环管理。</p>
-        </section>
+      <!-- Primary Workspace View 1: Writing & Manuscript -->
+      <section id="view-writing" class="workspace-view" data-workspace-panel="writing" role="tabpanel" aria-labelledby="tab-ws-writing">
+        <section id="empty" class="empty-stage"></section>
 
-        <section id="manuscript" class="manuscript" aria-labelledby="heading" hidden>
+        <article id="manuscript" class="manuscript" hidden>
           <header class="manuscript-header">
-            <div class="manuscript-titles">
-              <p class="eyebrow-row">
-                <span id="document-label"></span>
-                <span aria-hidden="true">·</span>
-                <span id="state" class="state-text"></span>
-                <span id="active-tree-crumb" class="muted-copy" hidden></span>
-              </p>
-              <h1 id="heading"></h1>
-            </div>
+            <p class="eyebrow-row">
+              <span id="document-label"></span>
+              <span aria-hidden="true">·</span>
+              <span id="state" class="state-text"></span>
+              <span id="active-tree-crumb" class="tabular" hidden></span>
+            </p>
+            <h1 id="heading"></h1>
           </header>
 
-        <form id="rename" class="rename-bar" hidden>
-          <div class="rename-row">
-            <label class="rename-input-wrap">
-              <span class="field-label">当前标题</span>
-              <input name="title" required>
-            </label>
-            <label class="rename-select-wrap">
-              <span class="field-label">标题候选</span>
-              <select id="title-choices"><option value="">套用标题候选</option></select>
-            </label>
-            <button type="submit">保存标题</button>
-          </div>
-          <output id="title-count" class="char-counter"></output>
-        </form>
+          <form id="rename" class="rename-bar" hidden>
+            <div class="rename-row">
+              <label class="rename-input-wrap">标题
+                <input name="title" maxlength="34" />
+              </label>
+              <label class="rename-select-wrap">从标题矩阵选用
+                <select id="title-choices"></select>
+              </label>
+              <button type="submit">更新标题</button>
+            </div>
+            <output id="title-count" class="char-counter tabular" aria-live="polite">0 / 34 字符</output>
+          </form>
 
-        <section id="conflict-banner" class="conflict-panel" aria-live="polite" hidden>
-          <p class="conflict-title">有一份基于旧版本的本地编辑。</p>
-          <p class="conflict-copy">服务器正文已在其他标签页或操作中更新。你的本地修改已完整保留，可对照服务器版本或复制后合并。</p>
-          <details class="disclosure">
-            <summary>查看服务器最新正文</summary>
+          <section id="conflict-banner" class="conflict-panel" hidden>
+            <p class="conflict-title">检测到版本冲突：草稿已在别处更新</p>
+            <p class="conflict-copy">已完整保留你的本地未保存稿件，不会自动覆盖。你可以先复制本地稿，再决定是否恢复为已存版本。</p>
             <pre id="conflict-server-body" class="server-body-preview"></pre>
-          </details>
-          <div class="actions">
-            <button id="conflict-copy" type="button">复制本地稿</button>
-            <button id="conflict-use-server" type="button" class="danger">使用服务器版本</button>
-          </div>
-        </section>
-
-        <section id="agent-write-banner" class="agent-write-banner" aria-live="polite" hidden></section>
-        <section id="agent-handoff-strip" class="agent-handoff-strip" aria-live="polite" hidden></section>
-
-        <div class="editor-shell">
-          <label for="body" class="visually-hidden">正文</label>
-          <textarea id="body" spellcheck="false" placeholder="写下正文……（支持 Ctrl/Cmd + S 快速保存）" rows="20"></textarea>
-          <footer class="editor-footer">
-            <span id="draft-status" class="status-muted">尚未保存</span>
-            <span id="word-count" class="tabular muted-copy">0 字</span>
-          </footer>
-        </div>
-
-        <section id="comparison" class="comparison-panel" hidden>
-          <header class="comparison-header">
-            <div>
-              <h2>候选稿差异对照</h2>
-              <p id="diff-summary" class="muted-copy tabular"></p>
+            <div class="actions">
+              <button type="button" id="conflict-copy" class="primary">复制本地稿</button>
+              <button type="button" id="conflict-use-server">恢复为已存版本</button>
             </div>
-            <div class="segmented" role="group" aria-label="差异展示方式">
-              <button type="button" data-diff-mode="split" aria-pressed="true" class="active">并排对照</button>
-              <button type="button" data-diff-mode="inline" aria-pressed="false">行内高亮</button>
-              <button type="button" data-diff-mode="raw" aria-pressed="false">候选原文</button>
+          </section>
+
+          <section id="agent-write-banner" class="agent-write-banner" hidden></section>
+          <section id="agent-handoff-strip" class="agent-handoff-strip" hidden></section>
+
+          <div class="editor-shell">
+            <label for="body" class="sr-only">正文</label>
+            <textarea id="body" rows="20" placeholder="在此落笔写作……"></textarea>
+            <div class="editor-footer">
+              <span id="draft-status" class="status-muted">已保存</span>
+              <span id="word-count" class="status-muted tabular">纯汉字 0 字 · 番茄口径 0 字</span>
             </div>
-          </header>
-          <p id="candidate-qa" class="qa-summary" hidden></p>
-          <div id="diff-surface" class="diff-surface"></div>
-          <label for="candidate" class="visually-hidden">候选正文</label>
-          <textarea id="candidate" readonly rows="10" hidden></textarea>
-          <div class="actions comparison-actions">
-            <button id="adopt" type="button" class="primary">采纳候选稿</button>
-            <button id="discard" type="button">舍弃</button>
           </div>
-        </section>
+
+          <section id="comparison" class="comparison-panel" hidden>
+            <div class="comparison-sticky-bar">
+              <div class="comparison-header-meta">
+                <h2 class="sub-heading">待审候选稿对照</h2>
+                <p id="diff-summary" class="muted-copy tabular"></p>
+                <p id="candidate-qa" class="muted-copy tabular" hidden></p>
+                <div id="diff-hygiene-strip" class="context-chiclets" hidden></div>
+                <div id="diff-context-strip" class="context-chiclets" hidden></div>
+              </div>
+              <div class="comparison-toolbar">
+                <div class="segmented" role="group" aria-label="对照模式">
+                  <button type="button" data-diff-mode="split" class="active" aria-pressed="true">并排</button>
+                  <button type="button" data-diff-mode="inline" aria-pressed="false">行内</button>
+                  <button type="button" data-diff-mode="raw" aria-pressed="false">原文</button>
+                </div>
+                <div class="actions">
+                  <button type="button" id="adopt" class="primary">采纳为新修订</button>
+                  <button type="button" id="discard">舍弃候选</button>
+                </div>
+              </div>
+            </div>
+            <div id="diff-surface" class="diff-surface"></div>
+            <label for="candidate" class="sr-only">候选稿原文</label>
+            <textarea id="candidate" rows="12" readonly hidden></textarea>
+          </section>
+        </article>
       </section>
-      </div>
 
-      <section data-workspace-panel="outline" id="view-outline" class="studio-view" hidden></section>
-      <section data-workspace-panel="worldbook" id="view-worldbook" class="studio-view" hidden></section>
-      <section data-workspace-panel="deconstruct" id="view-deconstruct" class="studio-view" hidden></section>
-      <section data-workspace-panel="techniques" id="view-techniques" class="studio-view" hidden></section>
-      <section data-workspace-panel="io" id="view-io" class="studio-view" hidden></section>
+      <!-- Studio Views (Fanqie / Shared) -->
+      <section id="view-outline" class="workspace-view studio-view" data-workspace-panel="outline" role="tabpanel" aria-labelledby="tab-ws-outline" hidden></section>
+      <section id="view-worldbook" class="workspace-view studio-view" data-workspace-panel="worldbook" role="tabpanel" aria-labelledby="tab-ws-worldbook" hidden></section>
+      <section id="view-deconstruct" class="workspace-view studio-view" data-workspace-panel="deconstruct" role="tabpanel" aria-labelledby="tab-ws-deconstruct" hidden></section>
+      <section id="view-techniques" class="workspace-view studio-view" data-workspace-panel="techniques" role="tabpanel" aria-labelledby="tab-ws-techniques" hidden></section>
+      <section id="view-io" class="workspace-view studio-view" data-workspace-panel="io" role="tabpanel" aria-labelledby="tab-ws-io" hidden></section>
     </main>
 
-    <aside aria-label="流程" id="pipeline" class="sidebar sidebar-right">
+    <aside id="pipeline" class="sidebar sidebar-right" aria-label="流程与辅助">
       <div class="pipeline-header">
-        <h2 class="section-heading">写作流程</h2>
-        <button id="pipeline-wide-toggle" type="button" class="notice-dismiss" aria-pressed="false">宽栏</button>
+        <div class="segmented pipeline-tabs" role="tablist" aria-label="流程标签">
+          <button type="button" id="tab-workflow" role="tab" aria-controls="panel-workflow" data-pipeline-tab="workflow" aria-selected="false">流转</button>
+          <button type="button" id="tab-planning" role="tab" aria-controls="panel-planning" data-pipeline-tab="planning" aria-selected="false">规划</button>
+          <button type="button" id="tab-continuity" role="tab" aria-controls="panel-continuity" data-pipeline-tab="continuity" aria-selected="false">设定</button>
+          <button type="button" id="tab-runs" role="tab" aria-controls="panel-runs" data-pipeline-tab="runs" class="active" aria-selected="true">共创</button>
+        </div>
+        <button type="button" id="pipeline-wide-toggle" class="nav-toggle pipeline-wide-toggle" aria-pressed="false" title="展开或收窄右栏">宽栏</button>
       </div>
-      <p id="flow-empty" class="muted-copy">打开一份稿件查看流程、规划、设定与候选任务。</p>
+
+      <p id="flow-empty" class="muted-copy">选择或创建一篇稿件后，此处显示流转、规划与共创面板。</p>
 
       <div id="flow-content" hidden>
-        <div class="segmented pipeline-tabs" role="tablist" aria-label="流程分区">
-          <button type="button" role="tab" data-pipeline-tab="workflow" aria-selected="true" class="active">流转</button>
-          <button type="button" role="tab" data-pipeline-tab="planning" aria-selected="false">规划</button>
-          <button type="button" role="tab" id="tab-continuity" data-pipeline-tab="continuity" aria-selected="false">设定</button>
-          <button type="button" role="tab" data-pipeline-tab="runs" aria-selected="false">共创</button>
-        </div>
-
-        <section data-pipeline-panel="workflow" class="pipeline-panel">
-          <div id="fanqie-actions" hidden>
+        <section id="panel-workflow" class="tab-panel" data-pipeline-panel="workflow" role="tabpanel" aria-labelledby="tab-workflow" hidden>
+          <div id="fanqie-actions" class="stack-form" hidden>
             <p id="reviews" class="muted-copy tabular"></p>
             <div class="actions">
               <button id="review-pass" type="button">审稿通过</button>
-              <button id="review-reject" type="button">打回</button>
-              <button id="finalize" type="button" class="primary">定稿</button>
+              <button id="review-reject" type="button">审稿打回</button>
+              <button id="finalize" type="button" class="primary">定稿锁定</button>
             </div>
+            <hr class="hairline" />
           </div>
 
-          <div id="toutiao-actions" hidden>
-            <p id="article-report" class="report-line" hidden></p>
-            <p id="export-status" class="report-line" hidden></p>
-            <form id="qa" class="stack-form">
-              <label>质检评分（通过线 84）<input name="score" type="number" min="0" max="100" required></label>
-              <label class="check"><input name="passed" type="checkbox">质检已通过</label>
-              <label>未通过项<textarea name="fails" rows="2" placeholder="每行一项"></textarea></label>
-              <button id="qa-submit" type="submit">记录质检</button>
-            </form>
-            <div class="actions">
-              <button id="refine" type="button">保存回改稿</button>
-              <button id="accept" type="button">验收通过</button>
-              <button id="reject" type="button">退回修订</button>
+          <div id="toutiao-actions" class="stack-form" hidden>
+            <ol id="toutiao-stepper" class="linear-stepper" aria-label="头条稿件流程">
+              <li data-step="qa"><span class="step-idx tabular">1</span><span>质检</span></li>
+              <li data-step="accept"><span class="step-idx tabular">2</span><span>验收</span></li>
+              <li data-step="deliver"><span class="step-idx tabular">3</span><span>交稿</span></li>
+            </ol>
+
+            <p id="article-report" class="muted-copy" hidden></p>
+            <div id="toutiao-adopt-bar" class="actions" hidden>
+              <button id="qa-adopt" type="button" class="primary">采用候选质检报告</button>
             </div>
-            <hr class="hairline">
+
             <div class="actions">
-              <button id="approve" type="button">批准交稿</button>
+              <button id="accept-and-approve" type="button" class="primary">验收并批准交稿</button>
+              <button id="accept" type="button" hidden>仅验收通过</button>
+              <button id="reject" type="button">退回修订</button>
+              <button id="approve" type="button" hidden>批准交稿</button>
               <button id="deliver" type="button" class="primary">交稿</button>
+              <button id="refine" type="button">保存回改稿</button>
+              <a id="download" class="nav-toggle" download="delivery.md" hidden>下载交稿文稿</a>
             </div>
             <p id="approved-version" class="muted-copy tabular" hidden></p>
-            <a id="download" class="download-link" hidden download="交稿单.md">下载获批 Markdown</a>
+            <p id="export-status" class="muted-copy" hidden></p>
+
+            <details id="toutiao-manual-qa-drawer" class="disclosure">
+              <summary>人工判定（手动录入质检分）</summary>
+              <form id="qa" class="stack-form">
+                <label>质检分数（84 分通过）<input name="score" type="number" value="90" min="0" max="100" required /></label>
+                <label class="check"><input name="passed" type="checkbox" checked /><span>达到 84 分通过线</span></label>
+                <label>未通过项（每行一条）<textarea name="fails" rows="2" placeholder="可选，逐行填写未通过项"></textarea></label>
+                <button id="qa-submit" type="submit">保存人工判定</button>
+              </form>
+            </details>
           </div>
         </section>
 
-        <section data-pipeline-panel="planning" id="planning" class="pipeline-panel" hidden>
+        <section id="panel-planning" class="tab-panel" data-pipeline-panel="planning" role="tabpanel" aria-labelledby="tab-planning" hidden>
           <form id="chapter-outline" class="stack-form" hidden>
-            <label>视角人物<input name="viewpoint" required></label>
-            <label>目标篇幅（非空白字符）<input name="target" type="number" min="1" value="2200" required></label>
-            <label>锁定事实<textarea name="lockedFacts" rows="2" required></textarea></label>
-            <label>人物知识边界<textarea name="knowledge" rows="2" required></textarea></label>
-            <label>剧情梗概<textarea name="剧情梗概" rows="2" required></textarea></label>
-            <label>核心冲突与看点<textarea name="核心冲突与看点" rows="2" required></textarea></label>
-            <label>情节推进节点<textarea name="情节推进节点" rows="2" required></textarea></label>
-            <label>章末落点<textarea name="章末落点" rows="2" required></textarea></label>
+            <label>核心主戏（40–70 字纯因果）
+              <textarea id="outline-core-scene" name="coreScene" rows="3" placeholder="谁凭什么要办什么事、遇到什么阻力、怎么选择、打出什么可见结果"></textarea>
+              <span id="outline-core-scene-counter" class="ui-field-hint tabular">0 字（建议 40–70 字）</span>
+            </label>
+            <label>视角人物<input id="outline-viewpoint" name="viewpoint" placeholder="例如：林砚" /></label>
+            <label>目标篇幅<input id="outline-target" name="target" type="number" min="200" step="100" placeholder="例如：2200" /></label>
+
+            <details class="disclosure" id="outline-extended-drawer">
+              <summary>展开完整章纲（揭示上限 · 召唤清单 · 前置章 · 自由备注）</summary>
+              <div class="stack-form">
+                <label>接续说明<input id="outline-continuation" name="continuation" placeholder="前百字承接上章什么具体后果" /></label>
+                <label>揭示上限（写证据边界，不在禁令里写谜底）<textarea id="outline-reveal-cap" name="revealCap" rows="2"></textarea></label>
+                <label>闭合条件与可见结果<textarea id="outline-closure" name="closure" rows="2"></textarea></label>
+                <label>出场人物召唤（逗号分隔）<input id="outline-summon-characters" name="summonCharacters" placeholder="例如：林砚, 顾老掌柜" /></label>
+                <label>动用规则与器物召唤（逗号分隔）<input id="outline-summon-rules" name="summonRules" placeholder="例如：典当行验契规矩, 铜尺" /></label>
+                <label>前置依赖章（文档编号，逗号分隔）<input id="outline-prereqs" name="prereqDocumentIds" placeholder="留空表示无强依赖" /></label>
+                <label>草拟章题<input id="outline-title-draft" name="titleDraft" placeholder="4–7 字单句" /></label>
+                <label>锁定事实<textarea name="lockedFacts" rows="2" placeholder="每行一条不可违背的事实"></textarea></label>
+                <label>知识边界<textarea name="knowledge" rows="2" placeholder="视角人物此时不得知晓的信息"></textarea></label>
+                <label>剧情梗概（自由备注）<textarea name="剧情梗概" rows="2"></textarea></label>
+                <label>核心冲突与看点<textarea name="核心冲突与看点" rows="2"></textarea></label>
+                <label>情节推进节点<textarea name="情节推进节点" rows="2"></textarea></label>
+                <label>章末落点<textarea name="章末落点" rows="2"></textarea></label>
+              </div>
+            </details>
+
             <button type="submit" class="primary">保存章纲</button>
           </form>
 
           <form id="article-plan" class="stack-form" hidden>
-            <label>驱动<select name="driver" required></select></label>
-            <label>开头<select name="opening" required></select></label>
-            <label>结尾<select name="ending" required></select></label>
-            <label id="title-matrix">标题候选矩阵（≥5 题、≥3 母题）
-              <textarea name="titles" rows="4" placeholder="每行一个：标题文本 | 母题"></textarea>
-            </label>
+            <label>驱动角度<select name="driver"></select></label>
+            <label>开头模板<select name="opening"></select></label>
+            <label>结尾收束<select name="ending"></select></label>
+            <div id="title-matrix">
+              <label>标题矩阵（每行：标题 | 母题，至少 5 组、3 种母题）
+                <textarea name="titles" rows="6"></textarea>
+              </label>
+            </div>
             <button type="submit" class="primary">保存场景规划</button>
           </form>
         </section>
 
-        <section data-pipeline-panel="continuity" id="continuity" class="pipeline-panel" hidden>
+        <section id="panel-continuity" class="tab-panel" data-pipeline-panel="continuity" role="tabpanel" aria-labelledby="tab-continuity" hidden>
+          <div class="actions">
+            <button type="button" id="goto-worldbook-btn">打开完整设定库与风味契约</button>
+          </div>
+          <hr class="hairline" />
+
           <form id="settings-read" class="stack-form">
-            <h3 class="sub-heading">查询人物所知</h3>
-            <label>人物姓名<input name="character" required placeholder="输入人物名"></label>
-            <label>章内段落<input name="point" type="number" min="1" value="1" required></label>
-            <button type="submit">查看人物所知</button>
+            <label>查询某人物在本章前所知设定<input name="character" placeholder="输入角色名" required /></label>
+            <label>截至段号<input name="point" type="number" value="1" min="1" required /></label>
+            <button type="submit">查询</button>
           </form>
-          <div id="known-settings" class="known-list"></div>
+          <div id="known-settings" class="settings-list"></div>
+          <hr class="hairline" />
 
-          <hr class="hairline">
-
-          <details class="disclosure" open>
-            <summary>提交设定提案</summary>
+          <details class="disclosure">
+            <summary>快速登记新设定</summary>
             <form id="setting-proposal" class="stack-form">
-              <label>设定编号<input name="factId" required placeholder="例如：secret-letter"></label>
-              <label>设定内容<textarea name="note" rows="2" required></textarea></label>
-              <label>来源<input name="source" required placeholder="例如：作者笔记 / 第一章"></label>
-              <label>生效章节<select name="fromChapter" data-setting-chapters data-default="当前章"></select></label>
-              <label>生效段落<input name="point" type="number" min="1" value="1" required></label>
-              <label>失效章节<select name="toChapter" data-setting-chapters data-default="长期有效"></select></label>
-              <label id="setting-to-point" hidden>从第几段起失效<input name="toPoint" type="number" min="1" value="1" disabled required></label>
-              <div id="setting-people"></div>
-              <button id="setting-add-person" type="button">添加知情人物</button>
-              <template id="setting-person-template">
-                <fieldset class="person-fieldset">
-                  <legend>知情人物</legend>
-                  <label>姓名<input data-person required></label>
-                  <label>知情章节<select data-when data-setting-chapters data-default="与生效章相同"></select></label>
-                  <label>知情段落<input data-point type="number" min="1" placeholder="留空采用生效点或首段"></label>
-                  <button type="button">移除人物</button>
-                </fieldset>
-              </template>
-              <label class="check"><input name="locked" type="checkbox">锁定设定（禁止覆盖）</label>
-              <button type="submit" class="primary">提交设定提案</button>
+              <label>实体或条目名称<input name="entityName" placeholder="例如：林砚、青铜账册" /></label>
+              <label>设定类别
+                <select name="category">
+                  <option value="character">人物</option>
+                  <option value="world_rule">世界规则</option>
+                  <option value="item">器物</option>
+                  <option value="location">地点</option>
+                  <option value="faction">势力</option>
+                  <option value="agreement">全书约定</option>
+                  <option value="ledger">后台状态账</option>
+                </select>
+              </label>
+              <label>可见范围
+                <select name="visibility">
+                  <option value="public">公开设定（正文可用）</option>
+                  <option value="backstage">后台底牌（仅构盘与审改可见）</option>
+                </select>
+              </label>
+              <label>带入写作方式
+                <select name="contextMode">
+                  <option value="always">始终带入</option>
+                  <option value="detected">点名或提及时带入</option>
+                  <option value="never">不带入正文</option>
+                </select>
+              </label>
+              <label>设定内容<textarea name="note" rows="2" required placeholder="描述此刻成立的事实"></textarea></label>
+              <label>来源<input name="source" value="作者设定" required /></label>
+              <label>设定编号（可选，留空自动生成）<input name="factId" placeholder="留空自动生成" /></label>
+              <label>生效起始章<select name="fromChapter" data-setting-chapters data-default="当前章"></select></label>
+              <label>生效起始段<input name="point" type="number" value="1" min="1" required /></label>
+              <label>失效章（可选）<select name="toChapter" data-setting-chapters data-default="长期有效"></select></label>
+              <label id="setting-to-point" hidden>失效段<input name="toPoint" type="number" value="1" min="1" disabled /></label>
+              <label class="check"><input name="locked" type="checkbox" /><span>锁定设定（禁止 AI 修改）</span></label>
+              <div class="known-list-block">
+                <div class="known-list-header">
+                  <span class="field-label">知情人物（可选）</span>
+                  <button type="button" id="setting-add-person" class="notice-dismiss">+ 添加人物</button>
+                </div>
+                <div id="setting-people" class="known-rows"></div>
+                <template id="setting-person-template">
+                  <div class="known-row">
+                    <input type="text" data-person placeholder="角色名" aria-label="知情角色名" required />
+                    <select data-when data-setting-chapters data-default="同生效章" aria-label="知情章节"></select>
+                    <input type="number" data-point value="1" min="1" aria-label="知情段号" />
+                    <button type="button" class="notice-dismiss" aria-label="移除该知情人物">移除</button>
+                  </div>
+                </template>
+              </div>
+              <button type="submit" class="primary">提交设定</button>
             </form>
           </details>
 
+          <hr class="hairline" />
           <h3 class="sub-heading">设定记录</h3>
           <div id="settings" class="settings-list"></div>
-          <button id="settings-more" type="button" hidden>加载更多设定</button>
+          <button type="button" id="settings-more" hidden>加载更多设定</button>
 
-          <hr class="hairline">
-
-          <form id="record-evidence" class="stack-form">
-            <h3 class="sub-heading">正文证据锚点</h3>
-            <label>设定编号<input name="factId" required></label>
-            <label>已保存正文中的原句<input name="quote" required></label>
-            <div class="actions">
-              <button type="submit">记录正文证据</button>
-              <button type="button" id="evidence-detail">查看最近证据</button>
+          <hr class="hairline" />
+          <details class="disclosure">
+            <summary>正文依据锚点与章序调整</summary>
+            <div class="stack-form">
+              <form id="record-evidence" class="stack-form">
+                <label>设定编号<input name="factId" required placeholder="输入设定编号" /></label>
+                <label>段号<input name="point" type="number" value="1" min="1" required /></label>
+                <label>摘录原文<input name="quote" required placeholder="正文原句" /></label>
+                <div class="actions">
+                  <button type="submit">登记依据</button>
+                  <button type="button" id="evidence-detail">查看依据</button>
+                </div>
+              </form>
+              <p id="evidence-result" class="muted-copy"></p>
+              <div class="actions">
+                <button type="button" id="move-up">上移本章</button>
+                <button type="button" id="move-down">下移本章</button>
+              </div>
             </div>
-            <output id="evidence-result" class="muted-copy"></output>
-          </form>
-
-          <hr class="hairline">
-
-          <div class="actions">
-            <button id="move-up" type="button">上移本章</button>
-            <button id="move-down" type="button">下移本章</button>
-          </div>
+          </details>
         </section>
 
-        <section data-pipeline-panel="runs" id="run-details" class="pipeline-panel" hidden>
-          <label id="continuation-source" class="stack-form" hidden>上一章接续版本
-            <select id="continuation-version" name="previousVersionId" form="start-run" disabled></select>
-          </label>
+        <section id="panel-runs" class="tab-panel" data-pipeline-panel="runs" role="tabpanel" aria-labelledby="tab-runs">
           <div id="agent-companion" class="agent-companion"></div>
 
           <details id="fallback-engine-drawer" class="disclosure fallback-engine-drawer">
-            <summary>内置批处理引擎（兜底 · 直连模型）</summary>
+            <summary>高级工具（自治连写 · 上下文装配 · 后台作业）</summary>
             <div class="fallback-engine-body">
+              <div id="autopilot-fallback-slot"></div>
+
+              <hr class="hairline" />
+              <div id="context-preview-root"></div>
+
+              <hr class="hairline" />
+              <div id="continuation-source" hidden>
+                <label>接续上章版本
+                  <select id="continuation-version"></select>
+                </label>
+              </div>
+
               <form id="start-run" class="stack-form">
-                <label>写作要求<textarea name="instruction" rows="3" required placeholder="说明本轮希望扩写、润色或续写的重点"></textarea></label>
-                <label>令牌预算<input name="tokenLimit" type="number" min="1" required></label>
-                <output id="budget-hint" class="muted-copy tabular"></output>
-                <label id="run-point">知情查询段落<input name="point" type="number" min="1" value="1"></label>
+                <label>写作指令<textarea name="instruction" rows="3" required placeholder="例如：把交锋压实，尾段留出新问题"></textarea></label>
+                <label id="run-point">切入段号<input name="point" type="number" value="1" min="1" required /></label>
+                <input name="tokenLimit" type="hidden" value="12000" />
+                <p id="budget-hint" class="muted-copy tabular"></p>
                 <div class="actions">
-                  <button id="start-run-submit" type="submit" class="primary">创建写作任务</button>
-                  <button type="button" id="estimate-budget">按当前修订核算</button>
+                  <button type="button" id="estimate-budget">预估装配</button>
+                  <button type="submit" id="start-run-submit" class="primary">直接生成候选</button>
                 </div>
               </form>
 
-              <div id="context-preview-root" class="context-preview-box" hidden></div>
+              <div id="run-content" class="stack-form" hidden>
+                <p id="run-status" class="muted-copy tabular"></p>
 
-              <div id="run-content" class="run-panel" hidden>
-                <hr class="hairline">
-                <p id="run-status" class="report-line tabular"></p>
+                <form id="generate-run" class="stack-form" hidden>
+                  <label>服务方<input name="provider" value="deepseek-account" required /></label>
+                  <label>模型<input name="model" value="deepseek-flash" required /></label>
+                  <label id="automatic-qa" class="check" hidden>
+                    <input name="autoQa" type="checkbox" checked />
+                    <span>生成后自动质检（最多回改 2 轮）</span>
+                  </label>
+                  <button type="submit" class="primary">重新触发生成</button>
+                </form>
+
                 <div class="actions">
-                  <button type="button" id="run-detail">查看冻结输入与调用明细</button>
-                  <button type="button" id="run-history">任务历史</button>
-                  <button id="cancel" type="button" class="danger">取消任务</button>
+                  <button type="button" id="cancel" hidden>取消任务</button>
+                  <button type="button" id="refresh-run">刷新状态</button>
+                  <button type="button" id="run-detail">查看本次装配</button>
+                  <button type="button" id="run-history">历史任务</button>
                 </div>
 
-                <div id="run-input" class="run-inspector" hidden></div>
-                <div id="run-history-list" class="history-list"></div>
+                <div id="run-history-list" class="stack-form"></div>
+                <div id="run-input" hidden></div>
+
+                <details class="disclosure">
+                  <summary>手动导入外部草稿为候选</summary>
+                  <form id="complete-run" class="stack-form" hidden>
+                    <label>候选正文<textarea name="body" rows="4" required placeholder="粘贴外部生成的候选正文"></textarea></label>
+                    <input name="tokens" type="hidden" value="0" />
+                    <button type="submit">导入候选</button>
+                  </form>
+                </details>
 
                 <form id="reconcile" class="stack-form" hidden>
-                  <label>未记账的令牌数<input name="tokens" type="number" min="0" required></label>
-                  <button type="submit" class="primary">确认用量对账</button>
-                </form>
-
-                <form id="generate-run" class="stack-form">
-                  <h3 class="sub-heading">通过 DsH 生成候选稿</h3>
-                  <label>DsH 模型提供方<input name="provider" value="deepseek-account" required></label>
-                  <label>模型<input name="model" value="deepseek-flash" required></label>
-                  <label id="automatic-qa" class="check" hidden>
-                    <input name="autoQa" type="checkbox">生成后质检，最多自动回改两轮
-                  </label>
-                  <div class="actions">
-                    <button type="submit" class="primary">开始生成</button>
-                    <button type="button" id="refresh-run">刷新状态</button>
-                  </div>
-                </form>
-
-                <form id="complete-run" class="stack-form">
-                  <h3 class="sub-heading">手动导入候选稿</h3>
-                  <label>候选正文<textarea name="body" rows="5" required></textarea></label>
-                  <label>实际令牌用量<input name="tokens" type="number" min="0" required></label>
-                  <button type="submit">导入候选稿</button>
+                  <input name="tokens" type="hidden" value="0" />
+                  <button type="submit">确认结清状态</button>
                 </form>
               </div>
 
-              <div id="autopilot-fallback-slot"></div>
-
-              <hr class="hairline">
-              <div id="job-center" class="job-center"></div>
+              <hr class="hairline" />
+              <div id="job-center"></div>
             </div>
           </details>
         </section>
@@ -399,5 +467,8 @@
 
   <dialog id="workbench-dialog" class="modal-dialog" aria-modal="true"></dialog>
   <dialog id="command-palette-dialog" class="modal-dialog palette-dialog" aria-modal="true"></dialog>
+  <dialog id="pending-inbox-dialog" class="modal-dialog palette-dialog" aria-modal="true"></dialog>
+
+  <script type="module" src="./workbench/main.js"></script>
 </body>
 </html>

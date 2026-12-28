@@ -31,7 +31,8 @@ export type AiProposalKind =
   | "fact_sync"
   | "chapter_review"
   | "arc_plan"
-  | "outline";
+  | "outline"
+  | "flavor";
 
 export interface SettingFactDto {
   readonly id: string;
@@ -43,6 +44,10 @@ export interface SettingFactDto {
   readonly effectiveTo?: AnchorPoint;
   readonly knownFrom: Readonly<Record<string, AnchorPoint>>;
   readonly aliases?: readonly string[];
+  readonly visibility?: "public" | "backstage";
+  readonly contextMode?: "always" | "on_mention" | "never";
+  readonly tier?: "core" | "minor" | "retired";
+  readonly retiredAtDocumentId?: string | null;
 }
 
 export interface SettingEntryDto {
@@ -65,6 +70,9 @@ export interface VolumeDto {
   readonly title: string;
   readonly goal: string;
   readonly summary: string;
+  readonly coreHook?: string;
+  readonly irreversibleChange?: string;
+  readonly bookEye?: string;
   readonly sortOrder: number;
   readonly createdAt: number;
 }
@@ -79,6 +87,11 @@ export interface ActDto {
   readonly arcGoal?: string;
   readonly arcSummary?: string;
   readonly pacingTemplate?: string;
+  readonly motiveMatrix?: string;
+  readonly stateContract?: string;
+  readonly isVolumeFinale?: boolean;
+  readonly actType?: string;
+  readonly summaryThroughDocumentId?: string | null;
   readonly chapterCount?: number;
   readonly sortOrder: number;
   readonly createdAt: number;
@@ -125,6 +138,15 @@ export interface ProjectControlsDto {
   readonly authorIntent: string;
   readonly currentFocus: string;
   readonly pacingTier?: string;
+  readonly carrier?: string;
+  readonly register?: string;
+  readonly chapterWords?: string;
+  readonly publishedThroughDocumentId?: string | null;
+  readonly ignoreNames?: readonly string[];
+  readonly lockedBoundaries?: string;
+  readonly worldScale?: string;
+  readonly entryMode?: string;
+  readonly storyDriver?: string;
   readonly genreTags?: readonly string[];
   readonly agentToolsEnabled?: boolean;
   readonly dailyTarget?: number;
@@ -342,11 +364,169 @@ export interface ChapterQualityV2Dto {
   readonly compositeScore: number;
 }
 
+export interface HygieneFindingDto {
+  readonly code: string;
+  readonly track: 1 | 2 | 0;
+  readonly severity: "hard" | "vitality" | "hint";
+  readonly message: string;
+  readonly count: number;
+  readonly density?: number;
+  readonly samples?: readonly string[];
+  readonly fixTip?: string;
+  readonly keepBoundary?: string;
+}
+
+export interface HygieneRhythmMetricsDto {
+  readonly carrier: string;
+  readonly register: string;
+  readonly rhythm: string;
+  readonly hanCount: number;
+  readonly fanqieCount: number;
+  readonly paragraphCount: number;
+  readonly avgParagraphChars: number;
+  readonly paragraphCv: number;
+  readonly dialogueParagraphRatio: number;
+  readonly colloquialPerK: number;
+  readonly semiClassicalPer10k: number;
+  readonly exclamationPerK: number;
+  readonly avgNarrativeSentenceChars: number;
+  readonly bareShortSentenceRatio: number;
+  readonly avgClauseChars: number;
+}
+
+export interface ChapterHygieneReportDto {
+  readonly documentId?: string;
+  readonly revisionId?: string | null;
+  readonly candidateId?: string | null;
+  readonly hanCount: number;
+  readonly fanqieCount: number;
+  readonly mechanicalHard: readonly HygieneFindingDto[];
+  readonly mechanicalHints: readonly HygieneFindingDto[];
+  readonly hard: readonly HygieneFindingDto[];
+  readonly vitality: readonly HygieneFindingDto[];
+  readonly flavorHardCount: number;
+  readonly flavorWatchCount: number;
+  readonly rhythm: HygieneRhythmMetricsDto;
+  readonly blocked: boolean;
+  readonly blockedStrict: boolean;
+  readonly blockedStrictFlavor: boolean;
+}
+
+export interface FlavorContractDto {
+  readonly projectId: string;
+  readonly gaze: string;
+  readonly warmth: string;
+  readonly povDialogue: string;
+  readonly coldStart: string;
+  readonly banned: readonly string[];
+  readonly projectBanned: readonly string[];
+  readonly watch: readonly string[];
+  readonly exempt: readonly string[];
+  readonly povSwitchPolicy: string;
+  readonly updatedAt: number;
+}
+
+export interface VoiceSampleDto {
+  readonly id: string;
+  readonly projectId: string;
+  readonly sourceDocumentId: string | null;
+  readonly situation: string;
+  readonly text: string;
+  readonly sortOrder: number;
+  readonly createdAt: number;
+}
+
+export interface StockpileStatsDto {
+  readonly projectId: string;
+  readonly totalChapters: number;
+  readonly totalHan: number;
+  readonly totalFanqie: number;
+  readonly avgHan: number;
+  readonly minHan: number;
+  readonly maxHan: number;
+  readonly publishedThroughDocumentId: string | null;
+  readonly publishedChapters: number;
+  readonly stockpileChapters: number;
+  readonly stockpileHan: number;
+  readonly dailyTarget: number;
+  readonly stockpileDays: number | null;
+}
+
+export interface ThreadEntryDto {
+  readonly id: string;
+  readonly projectId: string;
+  readonly name: string;
+  readonly pathDocumentIds: readonly string[];
+  readonly state: "兑现" | "留白";
+  readonly reason: string;
+  readonly updatedAt: number;
+}
+
+export interface CapacityRowDto {
+  readonly id: string;
+  readonly projectId: string;
+  readonly volumeLabel: string;
+  readonly actLabel: string;
+  readonly kind: "必演" | "展开";
+  readonly scene: string;
+  readonly loss: string;
+  readonly chapters: number;
+  readonly sortOrder: number;
+}
+
+export interface BlueprintCheckReportDto {
+  readonly ok: boolean;
+  readonly volumes: number;
+  readonly acts: number;
+  readonly chapters: number;
+  readonly errors: readonly string[];
+  readonly outsideRefs: readonly { readonly fromDocumentId: string; readonly toDocumentId: string }[];
+  readonly path?: {
+    readonly mode: "trace" | "impact";
+    readonly origin: string;
+    readonly direct: readonly string[];
+    readonly related: readonly string[];
+    readonly crossVolume: readonly { readonly from: string; readonly to: string }[];
+  } | null;
+  readonly threads?: {
+    readonly count: number;
+    readonly resolved: readonly string[];
+    readonly openEnds: readonly string[];
+    readonly shared: readonly { readonly documentId: string; readonly threads: readonly string[] }[];
+    readonly errors: readonly string[];
+  } | null;
+}
+
+export interface CapacityEstimateDto {
+  readonly ok: boolean;
+  readonly errors: readonly string[];
+  readonly chapterWords: readonly [number, number];
+  readonly compact: { readonly chapters: number; readonly hanMin: number; readonly hanMax: number };
+  readonly expanded: { readonly chapters: number; readonly hanMin: number; readonly hanMax: number };
+  readonly volumes: readonly {
+    readonly volumeLabel: string;
+    readonly compactChapters: number;
+    readonly expandedChapters: number;
+  }[];
+  readonly acts: readonly {
+    readonly volumeLabel: string;
+    readonly actLabel: string;
+    readonly compactChapters: number;
+    readonly expandedChapters: number;
+  }[];
+  readonly targetHan: number | null;
+  readonly gapHan: number;
+  readonly excessHan: number;
+  readonly minimumExtraChapters: number;
+  readonly advice: string;
+}
+
 export interface ChapterDiagnosticsReportDto {
   readonly documentId: string;
   readonly goldenThree: GoldenThreeReportDto;
   readonly aiSlop: AiSlopReportDto;
   readonly qualityV2?: ChapterQualityV2Dto;
+  readonly hygiene?: ChapterHygieneReportDto;
 }
 
 export interface SlopConfigDto {
@@ -365,6 +545,7 @@ export interface ChapterObservationDto {
   readonly revisionId: string | null;
   readonly dimension: ObservationDimension;
   readonly severity: "info" | "warning" | "error";
+  readonly role?: "primary" | "keep" | "minor";
   readonly quote: string;
   readonly suggestion: string;
   readonly status: ObservationStatus;
@@ -604,6 +785,7 @@ export type AutopilotStepKind =
 export type AutopilotRedLineKind =
   | "locked_lore_conflict"
   | "pov_leak"
+  | "hygiene_hard"
   | "quality_below_floor"
   | "high_severity_review"
   | "budget_cap"

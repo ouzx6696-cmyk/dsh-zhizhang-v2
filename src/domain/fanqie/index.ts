@@ -144,3 +144,141 @@ export {
   type ContextTuningConfig,
   type NumericBound,
 } from "./context-tuning.ts";
+
+export {
+  CARRIER_LABELS,
+  CARRIER_THRESHOLDS,
+  CARRIER_TIERS,
+  CN_TO_RHYTHM,
+  ENTRY_MODES,
+  ENTRY_MODE_GUIDANCE,
+  ENTRY_MODE_LABELS,
+  REGISTER_LABELS,
+  REGISTER_TIERS,
+  RHYTHM_GUIDANCE,
+  RHYTHM_TIERS,
+  RHYTHM_TO_CN,
+  SEMI_CLASSICAL_CEILING,
+  STORY_DRIVERS,
+  STORY_DRIVER_LABELS,
+  buildBookProfile,
+  countFanqie,
+  countHan,
+  inferRegisterFromGenre,
+  isOpeningPhase,
+  normalizeEntryMode,
+  normalizeRegister,
+  normalizeRhythm,
+  normalizeStoryDriver,
+  parseChapterWords,
+  pyRound,
+  resolveCarrierTier,
+  rhythmToCn,
+  semiClassicalCeiling,
+  type BookProfile,
+  type CarrierThresholds,
+  type CarrierTier,
+  type ChapterWordBand,
+  type EntryMode,
+  type RegisterTier,
+  type RhythmTier,
+  type StoryDriver,
+} from "./book-profile.ts";
+
+export {
+  EMPTY_FLAVOR_CONTRACT,
+  classifyBannedTerms,
+  formatFlavorCoreForL1,
+  matchFlavorClashes,
+  parseFlavorContract,
+  splitFlavorTerms,
+  type FlavorClashHit,
+  type FlavorClashReport,
+  type FlavorContract,
+} from "./flavor.ts";
+
+export {
+  ROLE_KINDS,
+  ROLE_VISIBILITY,
+  filterHistoricalLines,
+  roleVisibility,
+  sanitizeCardHeading,
+  sanitizeLoreCardForWriter,
+  stripActStateContract,
+  stripComments,
+  stripEmptyBullets,
+  stripLabeledBlocks,
+  type RoleKind,
+  type RoleVisibilityRule,
+} from "./visibility.ts";
+
+export {
+  buildPrereqGraph,
+  checkOutlineStructure,
+  checkThreads,
+  impactOf,
+  isPlaceholder,
+  tracePrereqs,
+  type BlueprintChapterNode,
+  type BlueprintError,
+  type BlueprintPlanInfo,
+  type PrereqGraph,
+  type PrereqWalkResult,
+  type ThreadCheckResult,
+  type ThreadEntry,
+} from "./blueprint.ts";
+
+export {
+  estimateCapacity,
+  parseCapacityMarkdownTable,
+  type CapacityEstimateResult,
+  type CapacityRowInput,
+  type CapacityRowKind,
+  type CapacitySpanSummary,
+  type CapacityVolumeBreakdown,
+} from "./capacity.ts";
+
+export {
+  AI_COLLAPSED_NAMES,
+  AI_TONE_PATTERNS,
+  ENDING_AI_RE,
+  FIRST_ORDER_PATTERNS,
+  FOURTH_WALL_RE,
+  HYGIENE_CODE_GUIDES,
+  SECOND_ORDER_CLICHES,
+  SEMI_CLASSICAL_TERMS,
+  type HygieneCode,
+  type HygieneCodeGuide,
+  type MechanicalCode,
+  type NamedPattern,
+} from "./hygiene/rules.ts";
+
+export {
+  probeSyntaxAndLedger,
+  type SyntaxProbeHit,
+  type SyntaxProbeMetrics,
+  type SyntaxProbeResult,
+} from "./hygiene/syntax.ts";
+
+export {
+  inspectChapterHygiene,
+  inspectCrossChapterHygiene,
+  type ChapterHygieneReport,
+  type HygieneFinding,
+  type HygieneRhythmMetrics,
+  type InspectHygieneOptions,
+} from "./hygiene/inspect.ts";
+
+export {
+  inspectSeams,
+  type ChapterSeamReport,
+  type SeamChapterInput,
+} from "./hygiene/seams.ts";
+
+export {
+  auditTitles,
+  type TitleAuditEntry,
+  type TitleAuditReport,
+  type TitlePairMatch,
+} from "./hygiene/titles.ts";
+

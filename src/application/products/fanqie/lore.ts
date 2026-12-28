@@ -205,6 +205,29 @@ export function handleContinuity(action: string, ctx: WorkspaceContext, input: I
       const kind = input.kind === "agreement" ? "agreement" : "fact";
       const category = normalizeLoreCategory(input.category, kind);
       const entityName = optionalText(input, "entityName") ?? "";
+      const visibility =
+        input.visibility === "backstage" || input.visibility === "public"
+          ? input.visibility
+          : undefined;
+      const contextMode =
+        input.contextMode === "always" || input.contextMode === "on_mention" || input.contextMode === "never"
+          ? input.contextMode
+          : undefined;
+      const tier =
+        input.tier === "core" || input.tier === "minor" || input.tier === "retired"
+          ? input.tier
+          : undefined;
+      const retiredAtDocumentId =
+        input.retiredAtDocumentId === null
+          ? null
+          : typeof input.retiredAtDocumentId === "string" && input.retiredAtDocumentId.trim()
+            ? input.retiredAtDocumentId.trim()
+            : undefined;
+      const aliases = Array.isArray(input.aliases)
+        ? [...new Set(input.aliases.filter((a): a is string => typeof a === "string").map((a) => a.trim()).filter(Boolean))]
+        : typeof input.aliases === "string"
+          ? [...new Set(input.aliases.split(/[,，、;\n]+/u).map((a) => a.trim()).filter(Boolean))]
+          : undefined;
       const value: SettingFact = {
         id: factId,
         note: text(input, "note"),
@@ -214,6 +237,11 @@ export function handleContinuity(action: string, ctx: WorkspaceContext, input: I
         effectiveFrom,
         effectiveTo,
         knownFrom: knownFrom(input, effectiveFrom, order),
+        ...(aliases && aliases.length > 0 ? { aliases } : {}),
+        ...(visibility ? { visibility } : {}),
+        ...(contextMode ? { contextMode } : {}),
+        ...(tier ? { tier } : {}),
+        ...(retiredAtDocumentId !== undefined ? { retiredAtDocumentId } : {}),
       };
       stmt(db, `
         INSERT INTO author_settings (id, project_id, fact_id, category, entity_name, value)

@@ -21,13 +21,14 @@ import {
   runInServiceScope,
   type Disposer,
   type DsHPluginContext,
+  type HostAgentsService,
   type HostSystemPromptRegistrar,
   type HostToolRegistrar,
 } from "./dsh-adapter.ts";
 import { createHostJobEngine } from "./job-engine.ts";
 import { buildSanitizedDiagnostics, DEFAULT_MODEL_ROUTE } from "./settings.ts";
 import { registerZhizhangSystemPrompt } from "./system-prompt.ts";
-import { registerZhizhangTools, type ZhizhangAgentToolDefinition } from "./tools.ts";
+import { mountZhizhangTools, type ZhizhangAgentToolDefinition } from "./tools.ts";
 import { openAuthorWorkspace } from "./workspace.ts";
 
 export type { DsHPluginContext } from "./dsh-adapter.ts";
@@ -244,6 +245,7 @@ export function applyWorkbench(
       let agentToolsError: string | null = null;
       let systemPromptRegistered = false;
       let systemPromptError: string | null = null;
+      let syncSessionTools: (sessionId: string) => void = () => {};
       if (agentToolsEnabled) {
         disposers.push(
           ...runInServiceScope(
@@ -253,10 +255,13 @@ export function applyWorkbench(
             (scoped) => {
               const registrar = getHostService<HostToolRegistrar<ZhizhangAgentToolDefinition>>(scoped, "tools");
               if (!registrar) return [];
-              const registered = registerZhizhangTools(registrar, workspace, true);
-              agentToolsRegistered = registered.length > 0;
-              agentToolCount = registered.length;
-              return registered;
+              const agentsService = getHostService<HostAgentsService>(scoped, "agents")
+                ?? getHostService<HostAgentsService>(ctx, "agents");
+              const mounted = mountZhizhangTools(registrar, workspace, true, agentsService, scoped);
+              agentToolsRegistered = mounted.toolCount > 0;
+              agentToolCount = mounted.toolCount;
+              syncSessionTools = mounted.syncSession;
+              return mounted.disposers;
             },
             (error) => {
               agentToolsError = describeError(error);
@@ -404,6 +409,9 @@ export function applyWorkbench(
             throw new ContractError("gate.denied", { action, reason: "generation-in-progress" });
           }
           const result = workspace.mutation(action, input);
+          if (action === "focus.set" && typeof input.sessionId === "string" && input.sessionId.trim()) {
+            syncSessionTools(input.sessionId.trim());
+          }
           if (action === "run.cancel" && typeof input.runId === "string") {
             engine.abortRun(input.runId);
           }

@@ -238,6 +238,7 @@ export function openAuthorWorkspace(
     return [
       {
         name: "zhizhang_read_focus",
+        product: "core",
         description:
           "Read the author's active workspace focus (current book, chapter/article, collaboration mode) and all projects in Zhizhang.",
         readOnly: true,
@@ -251,6 +252,7 @@ export function openAuthorWorkspace(
       },
       {
         name: "zhizhang_submit_draft",
+        product: "core",
         description:
           "Submit a full chapter or article draft written by the DsH Agent. Automatically honors the book's collaborationMode: cautious -> stages in candidate Diff for approval; co_create -> writes working draft directly with atomic rollback snapshot. Always refuses finalized/accepted/delivered documents.",
         readOnly: false,
@@ -279,6 +281,7 @@ export function openAuthorWorkspace(
       },
       {
         name: "zhizhang_patch_paragraphs",
+        product: "core",
         description:
           "Surgically replace specific 1-based paragraphs of a chapter/article while leaving all untouched paragraphs verbatim. Honors the book's collaborationMode (cautious -> candidate Diff; co_create -> direct write + rollback snapshot).",
         readOnly: false,

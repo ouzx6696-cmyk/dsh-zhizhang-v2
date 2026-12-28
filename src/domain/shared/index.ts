@@ -19,3 +19,12 @@ export {
   type ResolvedAnchor,
   type ValidityInterval,
 } from "./anchors.ts";
+
+export {
+  chineseNum,
+  cid,
+  normalizeDigits,
+  parseChapterRange,
+  parseCnInt,
+} from "./cn-number.ts";
+

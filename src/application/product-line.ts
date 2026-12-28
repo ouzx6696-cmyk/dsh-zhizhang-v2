@@ -25,6 +25,7 @@ export interface ProductAgentToolSpec {
   readonly description: string;
   readonly readOnly: boolean;
   readonly proposalOnly?: boolean;
+  readonly product?: Product | "core";
   readonly properties: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   readonly required?: readonly string[];
   readonly outputDescription: string;
@@ -243,7 +244,7 @@ export function createProductLineRegistry(modules: readonly ProductLineModule[])
             throw new Error(`Duplicate agent tool: ${tool.name}`);
           }
           seen.add(tool.name);
-          specs.push(tool);
+          specs.push({ ...tool, product: tool.product ?? mod.id });
         }
       }
       return specs;

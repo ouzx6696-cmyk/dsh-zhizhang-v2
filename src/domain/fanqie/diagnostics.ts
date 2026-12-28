@@ -356,10 +356,9 @@ export function scanAiSlop(body: string, config?: AiSlopScanConfig): AiSlopRepor
 }
 
 // Multi-char (>=2) keyword tables parameterized by pacing tier and genre tags (FQ-14 / FQ-15).
+// Decision D3: second-order clichés (猛地 / 骤然 / 冷笑) are excluded from positive hook/conflict tables.
 const BASE_HOOK_KEYWORDS: readonly string[] = [
-  "猛地",
   "突然",
-  "骤然",
   "轰然",
   "一脚",
   "踹开",
@@ -380,7 +379,6 @@ const BASE_HOOK_KEYWORDS: readonly string[] = [
 ];
 
 const BASE_CONFLICT_KEYWORDS: readonly string[] = [
-  "冷笑",
   "质问",
   "反手",
   "一巴掌",
@@ -406,12 +404,14 @@ const PACING_HOOK_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   快爽: ["退婚", "休书", "系统", "觉醒", "重生", "签到", "属性面板", "一巴掌", "跪下", "滚出去", "打脸", "废柴", "开除", "净身出户"],
   稳推: ["欠条", "催债", "通知书", "裁员", "分手", "离婚", "协议", "账本", "盘点", "查封", "调令", "重逢", "遗嘱", "契约"],
   慢燃: ["异常", "尸体", "尸检", "失踪", "门锁", "血手印", "监控", "匿名信", "黑影", "脚步声", "停电", "封锁", "失联", "旧档案", "密码", "暗号"],
+  叠档: ["契约", "密信", "封锁", "试探", "调令", "账本", "异常", "反手", "兑现", "换筹"],
 };
 
 const PACING_CONFLICT_KEYWORDS: Readonly<Record<string, readonly string[]>> = {
   快爽: ["退婚", "休书", "滚出去", "跪下", "赔礼", "嘲讽", "羞辱", "看不起", "赌约", "生死状", "断绝关系", "逐出家门", "冒领"],
   稳推: ["算计", "克扣", "刁难", "退股", "压价", "截胡", "造谣", "排挤", "翻脸", "拆台", "误会", "隐瞒", "夺权", "施压", "分家"],
   慢燃: ["撒谎", "不在场", "疑点", "伪造", "灭口", "跟踪", "窃听", "隐瞒", "否认", "反常", "破绽", "栽赃", "试探", "套话", "封口"],
+  叠档: ["算计", "试探", "反击", "施压", "隐瞒", "破绽", "夺权", "违约", "揭穿", "翻脸"],
 };
 
 const GENRE_KEYWORD_PACKS: readonly {

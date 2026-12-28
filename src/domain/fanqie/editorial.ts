@@ -40,9 +40,10 @@ export function assertChapterTransition(from: ChapterState, to: ChapterState): v
 }
 
 export const PACING = {
-  快爽: { opening: "约前 300 字见到具体处境", payoff: "小回报约 1–2 章，阶段回报约 4–6 章", genres: ["逆袭", "打脸", "系统", "鉴宝", "高武", "战神", "重生"] },
-  稳推: { opening: "首章立住处境与所求", payoff: "单元内有可见进展", genres: ["权谋", "经营", "种田", "年代", "都市", "都市日常", "言情"] },
-  慢燃: { opening: "立住氛围与可理解的问题", payoff: "以信息揭示和关系移动为主", genres: ["悬疑", "灵异", "刑侦", "温情", "群像"] },
+  快爽: { opening: "首屏切入交锋，首章小收获", payoff: "几乎每章一口显性回报，首幕收获压过代价", genres: ["逆袭", "打脸", "系统", "鉴宝", "高武", "战神", "重生"] },
+  稳推: { opening: "首章立住处境与所求", payoff: "每段新事实至少排除一种可能或改变一个人的行动", genres: ["权谋", "经营", "种田", "年代", "都市", "都市日常", "言情"] },
+  慢燃: { opening: "先挂念，日常里出破例", payoff: "以信息揭示、关系移动与章尾牵动为主", genres: ["悬疑", "灵异", "刑侦", "温情", "群像"] },
+  叠档: { opening: "快线当幕结账，慢线跨幕铺展", payoff: "连续高压 2–3 章后安排善后/分赃/微摩擦换气", genres: ["仙侠", "玄幻", "西幻", "科幻", "规则副本", "历史"] },
 } as const;
 
 export function assertChapterFinalizable(state: ChapterState, editorialRejections: number): void {
@@ -62,6 +63,10 @@ export interface SettingFact extends ValidityInterval {
   readonly locked: boolean;
   readonly source: string;
   readonly aliases?: readonly string[];
+  readonly visibility?: "public" | "backstage";
+  readonly contextMode?: "always" | "on_mention" | "never";
+  readonly tier?: "core" | "minor" | "retired";
+  readonly retiredAtDocumentId?: string | null;
 }
 
 export function settingsAt(

@@ -11,9 +11,15 @@ interface DsHSlotContext {
   };
 }
 
+interface DsHThemeState {
+  readonly active?: { readonly colorScheme?: "light" | "dark" | string };
+}
+
 interface FrameProps {
   readonly apiBase?: string;
   readonly sessionId?: string;
+  readonly subject?: string | { readonly id?: string; readonly name?: string };
+  readonly useTheme?: <T>(selector: (state: DsHThemeState) => T) => T;
   readonly inputActions?: {
     captureInsertion(): unknown;
     insertText(text: string, span: unknown): boolean;
@@ -43,6 +49,47 @@ export const WORKBENCH_IFRAME_SANDBOX =
   "allow-scripts allow-same-origin allow-forms allow-modals allow-downloads";
 export const WORKBENCH_IFRAME_REFERRER_POLICY = "same-origin";
 export const WORKBENCH_IFRAME_ALLOW = "clipboard-write";
+
+const HOST_THEME_TOKENS = [
+  "--dsw-alias-bg-base",
+  "--dsw-alias-bg-layer-1",
+  "--dsw-alias-label-primary",
+  "--dsw-alias-label-secondary",
+  "--dsw-alias-border-l1",
+  "--dsw-font-family",
+  "--dsh-content-font-size",
+] as const;
+
+function readHostThemePayload(colorScheme?: string): {
+  readonly type: "zhizhang:host-theme";
+  readonly colorScheme: "light" | "dark";
+  readonly tokens: Record<string, string>;
+} {
+  let scheme: "light" | "dark" = colorScheme === "dark" ? "dark" : "light";
+  const tokens: Record<string, string> = {};
+  if (typeof document !== "undefined" && document.body) {
+    if (!colorScheme && document.body.hasAttribute("data-ds-dark-theme")) {
+      scheme = "dark";
+    }
+    if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
+      const style = window.getComputedStyle(document.body);
+      for (const token of HOST_THEME_TOKENS) {
+        const value = style.getPropertyValue(token).trim();
+        if (value) tokens[token] = value;
+      }
+    }
+  }
+  return { type: "zhizhang:host-theme", colorScheme: scheme, tokens };
+}
+
+function matchesZhizhangSubject(subject: FrameProps["subject"]): boolean {
+  if (!subject) return true;
+  const raw = typeof subject === "string"
+    ? subject
+    : (typeof subject.id === "string" ? subject.id : typeof subject.name === "string" ? subject.name : "");
+  if (!raw) return true;
+  return raw.includes("zhizhang");
+}
 
 function ensureTrailingSlash(url: URL): URL {
   if (!url.pathname.endsWith("/")) {
@@ -153,9 +200,28 @@ export function createWorkbenchFrameProps(options?: {
 
 /**
  * Registers all DsH Web UI client slots (`main`, `sidebar.panellist`,
- * `conversation.view`, and lazy `settings.plugins.tab`).
+ * `conversation.view`, and `plugins.bundle.settings`).
  */
 export function registerWorkbenchSlots(ctx: DsHSlotContext, React: DsHReact): void {
+  function useThemeBridge(
+    frame: { current: HTMLIFrameElement | null },
+    origin: string,
+    useTheme?: FrameProps["useTheme"],
+  ): () => void {
+    const colorScheme = useTheme ? useTheme((s) => s?.active?.colorScheme) : undefined;
+    const pushTheme = () => {
+      try {
+        frame.current?.contentWindow?.postMessage(readHostThemePayload(colorScheme), origin);
+      } catch {
+        // Ignore cross-origin or detached iframe errors during teardown.
+      }
+    };
+    React.useEffect(() => {
+      pushTheme();
+    }, [origin, colorScheme]);
+    return pushTheme;
+  }
+
   function PanelIcon({ size }: { size?: number }) {
     return React.createElement(
       "span",
@@ -164,11 +230,12 @@ export function registerWorkbenchSlots(ctx: DsHSlotContext, React: DsHReact): vo
     );
   }
 
-  function MainWorkbench(props?: { apiBase?: string }) {
-    return React.createElement(
-      "iframe",
-      createWorkbenchFrameProps({ view: "main", apiBase: props?.apiBase }),
-    );
+  function MainWorkbench(props?: FrameProps) {
+    const frame = React.useRef<HTMLIFrameElement | null>(null);
+    const frameProps = createWorkbenchFrameProps({ view: "main", apiBase: props?.apiBase });
+    const origin = new URL(String(frameProps.src)).origin;
+    const pushTheme = useThemeBridge(frame, origin, props?.useTheme);
+    return React.createElement("iframe", { ...frameProps, ref: frame, onLoad: pushTheme });
   }
 
   function ConversationWorkbench(props: FrameProps) {
@@ -179,6 +246,7 @@ export function registerWorkbenchSlots(ctx: DsHSlotContext, React: DsHReact): vo
       sessionId: props.sessionId,
     });
     const origin = new URL(String(frameProps.src)).origin;
+    const pushTheme = useThemeBridge(frame, origin, props.useTheme);
     React.useEffect(() => {
       const receive = (event: MessageEvent) => {
         if (event.origin !== origin || event.source !== frame.current?.contentWindow) return;
@@ -192,14 +260,16 @@ export function registerWorkbenchSlots(ctx: DsHSlotContext, React: DsHReact): vo
       window.addEventListener("message", receive);
       return () => window.removeEventListener("message", receive);
     }, [origin, props.sessionId, props.inputActions]);
-    return React.createElement("iframe", { ...frameProps, key: props.sessionId, ref: frame });
+    return React.createElement("iframe", { ...frameProps, key: props.sessionId, ref: frame, onLoad: pushTheme });
   }
 
-  function SettingsWorkbench(props?: { apiBase?: string }) {
-    return React.createElement(
-      "iframe",
-      createWorkbenchFrameProps({ view: "settings", apiBase: props?.apiBase }),
-    );
+  function SettingsWorkbench(props?: FrameProps) {
+    if (!matchesZhizhangSubject(props?.subject)) return null;
+    const frame = React.useRef<HTMLIFrameElement | null>(null);
+    const frameProps = createWorkbenchFrameProps({ view: "settings", apiBase: props?.apiBase });
+    const origin = new URL(String(frameProps.src)).origin;
+    const pushTheme = useThemeBridge(frame, origin, props?.useTheme);
+    return React.createElement("iframe", { ...frameProps, ref: frame, onLoad: pushTheme });
   }
 
   ctx.slots.inject("main", () =>
@@ -217,14 +287,12 @@ export function registerWorkbenchSlots(ctx: DsHSlotContext, React: DsHReact): vo
       ConversationWorkbench,
     ),
   );
-  ctx.slots.inject("settings.plugins.tab", () =>
+  ctx.slots.inject("plugins.bundle.settings", () =>
     ctx.slots.register(
-      { name: "settings.plugins.tab", id: "zhizhang.workbench", label: "织章", order: 60 },
+      { name: "plugins.bundle.settings", id: "zhizhang.workbench", label: "织章", order: 60 },
       SettingsWorkbench,
     ),
   );
-
-
 }
 
 if (typeof window !== "undefined" && (window as DsHHostWindow).__ModuleLoader__) {

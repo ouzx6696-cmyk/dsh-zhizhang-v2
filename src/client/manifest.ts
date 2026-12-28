@@ -1,5 +1,5 @@
 // Single source of truth for static browser workbench assets served by the
-// DsH host plugin, local preview server, and Playwright verification script.
+// DSH host plugin and local preview server.
 
 export const CLIENT_ENTRY_HTML = "workbench.html" as const;
 export const CLIENT_ENTRY_CSS = "workbench.css" as const;
@@ -11,6 +11,7 @@ export const CLIENT_JS_MODULES = [
   "workbench/store.js",
   "workbench/diff.js",
   "workbench/diff-worker.js",
+  "workbench/decode.js",
   "workbench/api.js",
   "workbench/appearance.js",
   "workbench/seed-packs.js",

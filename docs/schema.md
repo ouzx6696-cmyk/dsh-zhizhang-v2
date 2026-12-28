@@ -9,11 +9,11 @@
 
 | Object Type | Count |
 | --- | ---: |
-| Tables (non-shadow) | 49 |
+| Tables (non-shadow) | 54 |
 | FTS5 Virtual Tables | 3 |
 | FTS5 Shadow Tables | 12 |
 | Views | 3 |
-| Explicit Indexes | 46 |
+| Explicit Indexes | 51 |
 | Triggers | 14 |
 
 ## Tables
@@ -33,6 +33,11 @@
 | `pacing_template` | `TEXT` | YES | '' |  |
 | `sort_order` | `INTEGER` | YES |  |  |
 | `created_at` | `INTEGER` | YES | 0 |  |
+| `motive_matrix` | `TEXT` | YES | '' |  |
+| `state_contract` | `TEXT` | YES | '' |  |
+| `is_volume_finale` | `INTEGER` | YES | 0 |  |
+| `act_type` | `TEXT` | YES | '' |  |
+| `summary_through_document_id` | `TEXT` | NO |  |  |
 
 Foreign keys: `volume_id` -> `author_volumes(id)`, `project_id` -> `author_projects(id)`
 
@@ -180,6 +185,22 @@ Foreign keys: `project_id` -> `author_projects(id)`
 
 Foreign keys: `candidate_id` -> `candidates(candidate_id)`
 
+### `author_capacity_rows`
+
+| Column | Type | Not Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | `TEXT` | NO |  | 1 |
+| `project_id` | `TEXT` | YES |  |  |
+| `volume_label` | `TEXT` | YES | '' |  |
+| `act_label` | `TEXT` | YES | '' |  |
+| `kind` | `TEXT` | YES | '必演' |  |
+| `scene` | `TEXT` | YES |  |  |
+| `loss` | `TEXT` | YES | '' |  |
+| `chapters` | `INTEGER` | YES | 1 |  |
+| `sort_order` | `INTEGER` | YES | 0 |  |
+
+Foreign keys: `project_id` -> `author_projects(id)`
+
 ### `author_chapter_entities`
 
 | Column | Type | Not Null | Default | PK |
@@ -225,6 +246,7 @@ Foreign keys: `project_id` -> `author_projects(id)`, `document_id` -> `author_do
 | `source` | `TEXT` | YES | 'review' |  |
 | `created_at` | `INTEGER` | YES | 0 |  |
 | `updated_at` | `INTEGER` | YES | 0 |  |
+| `role` | `TEXT` | YES | 'minor' |  |
 
 Foreign keys: `document_id` -> `author_documents(id)`, `project_id` -> `author_projects(id)`
 
@@ -288,6 +310,24 @@ Foreign keys: `project_id` -> `author_projects(id)`, `id` -> `documents(document
 
 Foreign keys: `document_id` -> `author_documents(id)`, `project_id` -> `author_projects(id)`
 
+### `author_flavor_contract`
+
+| Column | Type | Not Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `project_id` | `TEXT` | NO |  | 1 |
+| `gaze` | `TEXT` | YES | '' |  |
+| `warmth` | `TEXT` | YES | '' |  |
+| `pov_dialogue` | `TEXT` | YES | '' |  |
+| `cold_start` | `TEXT` | YES | '' |  |
+| `banned_json` | `TEXT` | YES | '[]' |  |
+| `project_banned_json` | `TEXT` | YES | '[]' |  |
+| `watch_json` | `TEXT` | YES | '[]' |  |
+| `exempt_json` | `TEXT` | YES | '[]' |  |
+| `pov_switch_policy` | `TEXT` | YES | '' |  |
+| `updated_at` | `INTEGER` | YES | 0 |  |
+
+Foreign keys: `project_id` -> `author_projects(id)`
+
 ### `author_foreshadows`
 
 | Column | Type | Not Null | Default | PK |
@@ -304,6 +344,20 @@ Foreign keys: `document_id` -> `author_documents(id)`, `project_id` -> `author_p
 | `status` | `TEXT` | YES | 'planted' |  |
 | `note` | `TEXT` | YES | '' |  |
 | `updated_at` | `INTEGER` | YES | 0 |  |
+
+Foreign keys: `project_id` -> `author_projects(id)`
+
+### `author_hygiene_reports`
+
+| Column | Type | Not Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | `TEXT` | NO |  | 1 |
+| `project_id` | `TEXT` | YES |  |  |
+| `document_id` | `TEXT` | YES |  |  |
+| `revision_id` | `TEXT` | NO |  |  |
+| `candidate_id` | `TEXT` | NO |  |  |
+| `report_json` | `TEXT` | YES |  |  |
+| `created_at` | `INTEGER` | YES | 0 |  |
 
 Foreign keys: `project_id` -> `author_projects(id)`
 
@@ -448,6 +502,15 @@ Foreign keys: `project_id` -> `author_projects(id)`
 | `token_calibration_json` | `TEXT` | YES | '{}' |  |
 | `context_config_json` | `TEXT` | YES | '{}' |  |
 | `updated_at` | `INTEGER` | YES | 0 |  |
+| `carrier` | `TEXT` | YES | 'mobile' |  |
+| `register` | `TEXT` | YES | '' |  |
+| `chapter_words` | `TEXT` | YES | '' |  |
+| `published_through_document_id` | `TEXT` | NO |  |  |
+| `ignore_names_json` | `TEXT` | YES | '[]' |  |
+| `locked_boundaries` | `TEXT` | YES | '' |  |
+| `world_scale` | `TEXT` | YES | '' |  |
+| `entry_mode` | `TEXT` | YES | '' |  |
+| `story_driver` | `TEXT` | YES | '' |  |
 
 Foreign keys: `project_id` -> `author_projects(id)`
 
@@ -560,6 +623,34 @@ Foreign keys: `document_id` -> `author_documents(id)`, `project_id` -> `author_p
 
 Foreign keys: `project_id` -> `author_projects(id)`
 
+### `author_threads`
+
+| Column | Type | Not Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | `TEXT` | NO |  | 1 |
+| `project_id` | `TEXT` | YES |  |  |
+| `name` | `TEXT` | YES |  |  |
+| `path_document_ids_json` | `TEXT` | YES | '[]' |  |
+| `state` | `TEXT` | YES | '兑现' |  |
+| `reason` | `TEXT` | YES | '' |  |
+| `updated_at` | `INTEGER` | YES | 0 |  |
+
+Foreign keys: `project_id` -> `author_projects(id)`
+
+### `author_voice_samples`
+
+| Column | Type | Not Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | `TEXT` | NO |  | 1 |
+| `project_id` | `TEXT` | YES |  |  |
+| `source_document_id` | `TEXT` | NO |  |  |
+| `situation` | `TEXT` | YES | '' |  |
+| `text` | `TEXT` | YES |  |  |
+| `sort_order` | `INTEGER` | YES | 0 |  |
+| `created_at` | `INTEGER` | YES | 0 |  |
+
+Foreign keys: `project_id` -> `author_projects(id)`
+
 ### `author_volumes`
 
 | Column | Type | Not Null | Default | PK |
@@ -571,6 +662,9 @@ Foreign keys: `project_id` -> `author_projects(id)`
 | `summary` | `TEXT` | YES | '' |  |
 | `sort_order` | `INTEGER` | YES |  |  |
 | `created_at` | `INTEGER` | YES | 0 |  |
+| `core_hook` | `TEXT` | YES | '' |  |
+| `irreversible_change` | `TEXT` | YES | '' |  |
+| `book_eye` | `TEXT` | YES | '' |  |
 
 Foreign keys: `project_id` -> `author_projects(id)`
 
@@ -767,6 +861,7 @@ Foreign keys: `document_id` -> `documents(document_id)`
 | `author_ai_proposals_status` | `author_ai_proposals` | NO | NO |
 | `author_autopilot_batches_by_project` | `author_autopilot_batches` | NO | NO |
 | `author_autopilot_steps_by_batch` | `author_autopilot_steps` | NO | NO |
+| `author_capacity_rows_by_project` | `author_capacity_rows` | NO | NO |
 | `author_chapter_entities_by_doc` | `author_chapter_entities` | NO | NO |
 | `author_chapter_entities_by_fact` | `author_chapter_entities` | NO | NO |
 | `author_chapter_entities_by_name` | `author_chapter_entities` | NO | NO |
@@ -777,6 +872,8 @@ Foreign keys: `document_id` -> `documents(document_id)`
 | `author_evidence_by_fact` | `author_evidence` | NO | NO |
 | `author_foreshadows_by_project` | `author_foreshadows` | NO | NO |
 | `author_foreshadows_by_target` | `author_foreshadows` | NO | NO |
+| `author_hygiene_reports_by_cand` | `author_hygiene_reports` | NO | NO |
+| `author_hygiene_reports_by_doc` | `author_hygiene_reports` | NO | NO |
 | `author_job_calls_by_job` | `author_job_calls` | NO | NO |
 | `author_jobs_by_doc` | `author_jobs` | NO | NO |
 | `author_jobs_by_project` | `author_jobs` | NO | NO |
@@ -794,6 +891,8 @@ Foreign keys: `document_id` -> `documents(document_id)`
 | `author_settings_approved_order` | `author_settings` | NO | YES |
 | `author_settings_by_project` | `author_settings` | NO | NO |
 | `author_settings_by_project_fact` | `author_settings` | NO | NO |
+| `author_threads_by_project` | `author_threads` | NO | NO |
+| `author_voice_samples_by_project` | `author_voice_samples` | NO | NO |
 | `author_volumes_by_project` | `author_volumes` | NO | NO |
 | `candidates_by_document` | `candidates` | NO | NO |
 | `command_journal_created_at` | `command_journal` | NO | NO |

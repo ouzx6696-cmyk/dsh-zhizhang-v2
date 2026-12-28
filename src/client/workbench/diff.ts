@@ -655,3 +655,12 @@ export function computeParagraphDiff(original: string, candidate: string): Parag
 
   return { rows, added, removed, changed, unchanged, lineEnding };
 }
+
+const HAN_CHAR_RE = /[\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/gu;
+
+/** Counts pure Han characters (matching skill count_han / D5 dual-count spec). */
+export function countHanChars(value: string): number {
+  if (!value) return 0;
+  return value.match(HAN_CHAR_RE)?.length ?? 0;
+}
+

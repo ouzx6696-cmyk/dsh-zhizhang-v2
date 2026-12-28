@@ -60,18 +60,39 @@ export function createStudyHome(container: HTMLElement, callbacks: StudyHomeCall
     const wrap = el("div", { className: "study-home" });
     const intro = el("header", { className: "study-intro" });
     intro.append(
-      el("p", { className: "eyebrow study-eyebrow", text: "DeepSeek Harness 创作协同插件 · 书斋" }),
+      el("p", { className: "eyebrow study-eyebrow", text: "书房" }),
       el("h1", { text: "从这里落笔" }),
       el("p", {
         className: "lead",
-        text: "把创作交给 DsH Agent，把流程、上下文与作者主权交给织章——双模式协作、渐进技法卡与逐段 Diff 审阅同台闭环。",
+        text: "先写戏，后润色；草稿、设定与定稿都在本机留底。",
       }),
     );
     wrap.append(intro);
 
+    const stockpile = lastSnapshot.stockpile;
+    if (stockpile && stockpile.totalChapters > 0) {
+      const strip = el("div", { className: "stockpile-strip tabular" });
+      const items: readonly [string, string][] = [
+        ["总章数", `${stockpile.totalChapters} 章`],
+        ["未发存稿", `${stockpile.stockpileChapters} 章`],
+        ["可撑天数", stockpile.stockpileDays !== null && stockpile.stockpileDays !== undefined ? `${stockpile.stockpileDays} 天` : "未设日更"],
+        ["纯汉字", `${stockpile.totalHan.toLocaleString("zh-Hans")} 字`],
+        ["番茄口径", `${stockpile.totalFanqie.toLocaleString("zh-Hans")} 字`],
+      ];
+      for (const [label, value] of items) {
+        const cell = el("div", { className: "stockpile-cell" });
+        cell.append(
+          el("span", { className: "stockpile-label", text: label }),
+          el("strong", { className: "stockpile-value", text: value }),
+        );
+        strip.append(cell);
+      }
+      wrap.append(strip);
+    }
+
     if (canResume && lastActive) {
       const resumeBtn = createButton({
-        label: "一键续写上一章",
+        label: "续写上一章",
         variant: "primary",
         size: "md",
         onClick: () => callbacks.onResumeDocument(lastActive.projectId, lastActive.documentId),
@@ -95,7 +116,7 @@ export function createStudyHome(container: HTMLElement, callbacks: StudyHomeCall
       onClick: callbacks.onOpenWizard,
     });
     const demoBtn = createButton({
-      label: "一键导入示例书",
+      label: "导入示例书",
       variant: "secondary",
       size: "lg",
       onClick: callbacks.onImportDemoBook,
@@ -139,7 +160,7 @@ export function createStudyHome(container: HTMLElement, callbacks: StudyHomeCall
         className: "bookshelf-empty",
         body: el("p", {
           className: "muted-copy",
-          text: "书架暂无作品，点击「三步开新书」或「一键导入示例书」立即起步。",
+          text: "书架暂无作品，点击「三步开新书」或「导入示例书」立即起步。",
         }),
       });
       grid.append(emptyBox);

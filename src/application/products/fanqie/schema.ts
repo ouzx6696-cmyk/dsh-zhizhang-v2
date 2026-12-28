@@ -324,6 +324,62 @@ export function initFanqieSchema(db: SqliteDatabase): void {
       created_at INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS author_flavor_contract (
+      project_id TEXT PRIMARY KEY REFERENCES author_projects(id),
+      gaze TEXT NOT NULL DEFAULT '',
+      warmth TEXT NOT NULL DEFAULT '',
+      pov_dialogue TEXT NOT NULL DEFAULT '',
+      cold_start TEXT NOT NULL DEFAULT '',
+      banned_json TEXT NOT NULL DEFAULT '[]',
+      project_banned_json TEXT NOT NULL DEFAULT '[]',
+      watch_json TEXT NOT NULL DEFAULT '[]',
+      exempt_json TEXT NOT NULL DEFAULT '[]',
+      pov_switch_policy TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS author_voice_samples (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES author_projects(id),
+      source_document_id TEXT,
+      situation TEXT NOT NULL DEFAULT '',
+      text TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS author_hygiene_reports (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES author_projects(id),
+      document_id TEXT NOT NULL,
+      revision_id TEXT,
+      candidate_id TEXT,
+      report_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS author_threads (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES author_projects(id),
+      name TEXT NOT NULL,
+      path_document_ids_json TEXT NOT NULL DEFAULT '[]',
+      state TEXT NOT NULL DEFAULT '兑现',
+      reason TEXT NOT NULL DEFAULT '',
+      updated_at INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS author_capacity_rows (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES author_projects(id),
+      volume_label TEXT NOT NULL DEFAULT '',
+      act_label TEXT NOT NULL DEFAULT '',
+      kind TEXT NOT NULL DEFAULT '必演',
+      scene TEXT NOT NULL,
+      loss TEXT NOT NULL DEFAULT '',
+      chapters INTEGER NOT NULL DEFAULT 1,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE INDEX IF NOT EXISTS author_volumes_by_project ON author_volumes(project_id, sort_order);
     CREATE INDEX IF NOT EXISTS author_acts_by_volume ON author_acts(project_id, volume_id, sort_order);
     CREATE INDEX IF NOT EXISTS author_settings_by_project ON author_settings(project_id);
@@ -350,34 +406,65 @@ export function initFanqieSchema(db: SqliteDatabase): void {
     CREATE INDEX IF NOT EXISTS author_material_ingests_by_project ON author_material_ingests(project_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS author_autopilot_batches_by_project ON author_autopilot_batches(project_id, updated_at DESC);
     CREATE INDEX IF NOT EXISTS author_autopilot_steps_by_batch ON author_autopilot_steps(batch_id, created_at ASC);
+    CREATE INDEX IF NOT EXISTS author_voice_samples_by_project ON author_voice_samples(project_id, sort_order ASC, created_at ASC);
+    CREATE INDEX IF NOT EXISTS author_hygiene_reports_by_doc ON author_hygiene_reports(project_id, document_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS author_hygiene_reports_by_cand ON author_hygiene_reports(candidate_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS author_threads_by_project ON author_threads(project_id, updated_at DESC);
+    CREATE INDEX IF NOT EXISTS author_capacity_rows_by_project ON author_capacity_rows(project_id, sort_order ASC);
   `);
 
-  // Idempotent column upgrades for existing SQLite databases created prior to Quality v2
-  const techCols = new Set(
-    (db.prepare("PRAGMA table_info(library_technique_cards);").all() as readonly { name: string }[]).map((c) => c.name),
-  );
-  const upgrades: readonly [string, string][] = [
+  const ensureColumns = (table: string, defs: readonly (readonly [string, string])[]): void => {
+    const existing = new Set(
+      (db.prepare(`PRAGMA table_info(${table});`).all() as readonly { name: string }[]).map((c) => c.name),
+    );
+    for (const [col, def] of defs) {
+      if (!existing.has(col)) {
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def};`);
+      }
+    }
+  };
+
+  // Idempotent column upgrades for existing SQLite databases
+  ensureColumns("library_technique_cards", [
     ["positive_example", "TEXT NOT NULL DEFAULT ''"],
     ["negative_example", "TEXT NOT NULL DEFAULT ''"],
     ["conflict_group", "TEXT NOT NULL DEFAULT ''"],
     ["applied_count", "INTEGER NOT NULL DEFAULT 0"],
     ["avg_quality_delta", "REAL NOT NULL DEFAULT 0"],
-  ];
-  for (const [col, def] of upgrades) {
-    if (!techCols.has(col)) {
-      db.exec(`ALTER TABLE library_technique_cards ADD COLUMN ${col} ${def};`);
-    }
-  }
+  ]);
 
-  const batchCols = db.prepare("PRAGMA table_info(author_autopilot_batches);").all() as { name: string }[];
-  if (!batchCols.some((column) => column.name === "writing_options_json")) {
-    db.exec("ALTER TABLE author_autopilot_batches ADD COLUMN writing_options_json TEXT;");
-  }
+  ensureColumns("author_autopilot_batches", [
+    ["writing_options_json", "TEXT"],
+  ]);
 
-  const controlCols = new Set(
-    (db.prepare("PRAGMA table_info(author_project_controls);").all() as readonly { name: string }[]).map((c) => c.name),
-  );
-  if (!controlCols.has("context_config_json")) {
-    db.exec("ALTER TABLE author_project_controls ADD COLUMN context_config_json TEXT NOT NULL DEFAULT '{}';");
-  }
+  ensureColumns("author_project_controls", [
+    ["context_config_json", "TEXT NOT NULL DEFAULT '{}'"],
+    ["carrier", "TEXT NOT NULL DEFAULT 'mobile'"],
+    ["register", "TEXT NOT NULL DEFAULT ''"],
+    ["chapter_words", "TEXT NOT NULL DEFAULT ''"],
+    ["published_through_document_id", "TEXT"],
+    ["ignore_names_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ["locked_boundaries", "TEXT NOT NULL DEFAULT ''"],
+    ["world_scale", "TEXT NOT NULL DEFAULT ''"],
+    ["entry_mode", "TEXT NOT NULL DEFAULT ''"],
+    ["story_driver", "TEXT NOT NULL DEFAULT ''"],
+  ]);
+
+  ensureColumns("author_volumes", [
+    ["core_hook", "TEXT NOT NULL DEFAULT ''"],
+    ["irreversible_change", "TEXT NOT NULL DEFAULT ''"],
+    ["book_eye", "TEXT NOT NULL DEFAULT ''"],
+  ]);
+
+  ensureColumns("author_acts", [
+    ["motive_matrix", "TEXT NOT NULL DEFAULT ''"],
+    ["state_contract", "TEXT NOT NULL DEFAULT ''"],
+    ["is_volume_finale", "INTEGER NOT NULL DEFAULT 0"],
+    ["act_type", "TEXT NOT NULL DEFAULT ''"],
+    ["summary_through_document_id", "TEXT"],
+  ]);
+
+  ensureColumns("author_chapter_observations", [
+    ["role", "TEXT NOT NULL DEFAULT 'minor'"],
+  ]);
 }

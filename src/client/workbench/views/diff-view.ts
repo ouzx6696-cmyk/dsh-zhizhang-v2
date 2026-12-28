@@ -1,4 +1,8 @@
-import type { CandidateQaReport } from "../../../contracts/workspace-dto.ts";
+import type {
+  CandidateQaReport,
+  ChapterHygieneReportDto,
+  ContextSlotReportDto,
+} from "../../../contracts/workspace-dto.ts";
 import {
   computeInlineDiff,
   computeParagraphDiff,
@@ -18,6 +22,8 @@ export interface DiffViewState {
   readonly originalBody: string;
   readonly candidateBody: string;
   readonly candidateQa?: CandidateQaReport;
+  readonly hygieneReport?: ChapterHygieneReportDto;
+  readonly contextSlots?: readonly ContextSlotReportDto[];
   readonly refinementRounds: number;
   readonly canAdopt: boolean;
 }
@@ -102,6 +108,8 @@ export function createDiffView(container: HTMLElement, callbacks?: DiffViewCallb
   const bodyEl = container.querySelector<HTMLElement>("#diff-surface")!;
   const rawEl = container.querySelector<HTMLTextAreaElement>("#candidate")!;
   const qaEl = container.querySelector<HTMLElement>("#candidate-qa")!;
+  const hygieneStripEl = container.querySelector<HTMLElement>("#diff-hygiene-strip");
+  const contextStripEl = container.querySelector<HTMLElement>("#diff-context-strip");
   const adoptBtn = container.querySelector<HTMLButtonElement>("#adopt")!;
   const modeButtons = Array.from(container.querySelectorAll<HTMLButtonElement>("[data-diff-mode]"));
 
@@ -398,6 +406,77 @@ export function createDiffView(container: HTMLElement, callbacks?: DiffViewCallb
     } else {
       qaEl.hidden = true;
       qaEl.textContent = "";
+    }
+    if (hygieneStripEl) {
+      const hr = lastState.hygieneReport;
+      if (hr) {
+        hygieneStripEl.hidden = false;
+        const hardTotal = hr.mechanicalHard.length + hr.hard.length;
+        const vitalityTotal = hr.vitality.length;
+        const chips: HTMLElement[] = [
+          el("span", {
+            className: `hygiene-chip tabular${hardTotal > 0 ? " is-warn" : ""}`,
+            text: hardTotal > 0 ? `硬伤 ${hardTotal}` : "底线通过",
+          }),
+          el("span", {
+            className: "hygiene-chip tabular",
+            text: `生命力提示 ${vitalityTotal}`,
+          }),
+        ];
+        if (hr.flavorHardCount > 0 || hr.flavorWatchCount > 0) {
+          chips.push(
+            el("span", {
+              className: `hygiene-chip tabular${hr.flavorHardCount > 0 ? " is-warn" : ""}`,
+              text: `破味 ${hr.flavorHardCount}/${hr.flavorWatchCount}`,
+            }),
+          );
+        }
+        chips.push(
+          el("span", {
+            className: "hygiene-chip tabular",
+            text: `纯汉字 ${hr.hanCount.toLocaleString("zh-Hans")}`,
+          }),
+        );
+        hygieneStripEl.replaceChildren(...chips);
+      } else {
+        hygieneStripEl.hidden = true;
+        hygieneStripEl.replaceChildren();
+      }
+    }
+    if (contextStripEl) {
+      const slots = lastState.contextSlots;
+      if (slots && slots.length > 0) {
+        const activeSlots = slots.filter((s) => s.status !== "empty" && s.status !== "disabled");
+        if (activeSlots.length > 0) {
+          contextStripEl.hidden = false;
+          const chiclets = activeSlots.map((s) => {
+            const label = s.label.replace(/^L[0-3]\s+/u, "");
+            const approxChars = Math.max(0, Math.round(s.includedTokens / 1.4));
+            const statusSuffix =
+              s.status === "truncated"
+                ? " · 已裁剪"
+                : s.status === "dropped"
+                  ? " · 已略过"
+                  : approxChars > 0
+                    ? ` · 约${approxChars}字`
+                    : "";
+            const cls =
+              s.status === "dropped"
+                ? "context-chiclet is-dropped tabular"
+                : s.status === "truncated"
+                  ? "context-chiclet is-truncated tabular"
+                  : "context-chiclet tabular";
+            return el("span", { className: cls, text: `${label}${statusSuffix}` });
+          });
+          contextStripEl.replaceChildren(...chiclets);
+        } else {
+          contextStripEl.hidden = true;
+          contextStripEl.replaceChildren();
+        }
+      } else {
+        contextStripEl.hidden = true;
+        contextStripEl.replaceChildren();
+      }
     }
     adoptBtn.disabled = !canAdopt;
     for (const button of modeButtons) {

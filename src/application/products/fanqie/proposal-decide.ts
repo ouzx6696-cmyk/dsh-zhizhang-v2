@@ -18,6 +18,7 @@ import { isDocumentBoundProposalKind, sanitizeProposalPayload } from "../../prop
 import { commitFactBatch, commitFactSyncProposal, commitForeshadowBatch } from "./fact-sync.ts";
 import { commitArcPlanProposal } from "./controls.ts";
 import { insertObservationsBatch } from "./diagnostics.ts";
+import { saveFlavorContract } from "./flavor-service.ts";
 import { persistDeconstruction, persistTechniqueCard } from "./library-crud.ts";
 import { approvedFacts, assertFanqieProject } from "./shared.ts";
 
@@ -50,7 +51,8 @@ function parseProposalKind(raw: unknown): AiProposalKind {
     raw === "fact_sync" ||
     raw === "chapter_review" ||
     raw === "arc_plan" ||
-    raw === "outline"
+    raw === "outline" ||
+    raw === "flavor"
   ) {
     return raw;
   }
@@ -341,10 +343,24 @@ export function decideProposal(ctx: WorkspaceContext, input: Input) {
           : {}),
         ...(typeof edited.lockedFacts === "string" ? { lockedFacts: edited.lockedFacts.trim() } : {}),
         ...(typeof edited.knowledge === "string" ? { knowledge: edited.knowledge.trim() } : {}),
+        ...(typeof edited.coreScene === "string" ? { coreScene: edited.coreScene.trim() } : {}),
+        ...(typeof edited.continuation === "string" ? { continuation: edited.continuation.trim() } : {}),
+        ...(typeof edited.revealCap === "string" ? { revealCap: edited.revealCap.trim() } : {}),
+        ...(typeof edited.closure === "string" ? { closure: edited.closure.trim() } : {}),
+        ...(typeof edited.entryMode === "string" ? { entryMode: edited.entryMode.trim() } : {}),
+        ...(typeof edited.sceneMethod === "string" ? { sceneMethod: edited.sceneMethod.trim() } : {}),
+        ...(typeof edited.titleDraft === "string" ? { titleDraft: edited.titleDraft.trim() } : {}),
+        ...(Array.isArray(edited.summonCharacters) ? { summonCharacters: edited.summonCharacters } : {}),
+        ...(Array.isArray(edited.summonRules) ? { summonRules: edited.summonRules } : {}),
+        ...(Array.isArray(edited.prereqDocumentIds) ? { prereqDocumentIds: edited.prereqDocumentIds } : {}),
         sections: mergedSections,
       };
       ctx.savePlanning(doc, nextPlan);
       committed = { documentId: doc.id, planning: nextPlan };
+    } else if (row.kind === "flavor") {
+      if (!projectId) invalid("projectId", "project-required");
+      assertFanqieProject(ctx, projectId);
+      committed = saveFlavorContract(ctx, { ...edited, projectId });
     }
 
     if (projectId && (row.kind === "deconstruct" || row.kind === "technique")) {

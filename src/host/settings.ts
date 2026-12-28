@@ -1,7 +1,27 @@
+import { existsSync, readFileSync } from "node:fs";
 import { readSchemaId, stmt, type SqliteDatabase } from "../storage/index.ts";
 import type { ActiveJobCounts } from "./job-engine.ts";
 
 export const DEFAULT_MODEL_ROUTE = { provider: "deepseek-account", model: "deepseek-flash" } as const;
+
+function readPackageVersion(): string {
+  const candidates = [
+    new URL("../../package.json", import.meta.url),
+    new URL("../../../package.json", import.meta.url),
+  ];
+  for (const url of candidates) {
+    if (!existsSync(url)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(url, "utf8")) as { version?: unknown };
+      if (typeof parsed.version === "string" && parsed.version.trim()) return parsed.version.trim();
+    } catch {
+      // ignore malformed package.json candidate
+    }
+  }
+  return "4.0.0";
+}
+
+const PACKAGE_VERSION = readPackageVersion();
 
 export interface SanitizedDiagnosticsReport {
   readonly version: string;
@@ -64,7 +84,7 @@ export function buildSanitizedDiagnostics(
   };
 
   return {
-    version: "3.3.0",
+    version: PACKAGE_VERSION,
     schemaId,
     nodeVersion: process.version,
     journalMode: journalRow?.journal_mode ?? "unknown",

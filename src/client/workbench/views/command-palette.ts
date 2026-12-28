@@ -93,7 +93,7 @@ export function createCommandPalette(deps: CommandPaletteDeps) {
       variant: "elevated",
       padding: "lg",
       className: "modal-card palette-card",
-      title: mode === "jump" ? "快速跳转（Ctrl/Cmd + K）" : "全书全文检索（FTS5 · Ctrl/Cmd + Shift + F）",
+      title: mode === "jump" ? "快速跳转（Ctrl/Cmd + K）" : "全书全文检索（Ctrl/Cmd + Shift + F）",
       headerAction: closeBtn,
       body: [searchField.root, results],
     });

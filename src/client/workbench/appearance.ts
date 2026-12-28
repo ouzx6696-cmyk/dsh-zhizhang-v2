@@ -1,315 +1,274 @@
-export type PaperTheme = "auto" | "ink-paper" | "bamboo" | "night";
-export type EditorFont = "serif" | "sans" | "kai";
+import { el } from "./dom.ts";
+import { createButton } from "./ui/primitives.ts";
 
-export interface EditorTypographyPrefs {
-  readonly font: EditorFont;
-  readonly fontSize: 15 | 16 | 17 | 18;
-  readonly measure: 720 | 820 | 960;
+export type WorkbenchTheme = "auto" | "paper" | "night";
+export type EditorFontChoice = "editorial" | "sans" | "classic";
+
+export interface AppearancePrefs {
+  readonly theme: WorkbenchTheme;
+  readonly font: EditorFontChoice;
+  readonly fontSize: number;
+  readonly measure: number;
 }
 
-export const APPEARANCE_STORAGE_KEYS = {
-  theme: "zhizhang:theme",
-  typography: "zhizhang:typography",
-} as const;
+const STORAGE_KEY = "zhizhang.appearance.v2";
+const LEGACY_STORAGE_KEY = "zhizhang.appearance.v1";
 
-export const DEFAULT_TYPOGRAPHY: EditorTypographyPrefs = {
-  font: "serif",
-  fontSize: 16,
-  measure: 820,
+const DEFAULT_PREFS: AppearancePrefs = {
+  theme: "auto",
+  font: "editorial",
+  fontSize: 17,
+  measure: 680,
 };
 
-const FONT_STACKS: Readonly<Record<EditorFont, string>> = {
-  serif: '"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif',
-  sans: '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif',
-  kai: '"Kaiti SC", "STKaiti", "KaiTi", "FangSong", "Source Han Serif SC", serif',
+const FONT_STACKS: Readonly<Record<EditorFontChoice, string>> = {
+  editorial: '"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STSong", Georgia, serif',
+  sans: '"PingFang SC", "Hiragino Sans GB", "HarmonyOS Sans SC", "Microsoft YaHei", system-ui, sans-serif',
+  classic: '"Kaiti SC", "STKaiti", "BiauKai", "FangSong", "STFangsong", serif',
 };
 
-const THEME_LABELS: Readonly<Record<PaperTheme, string>> = {
-  auto: "跟随宿主",
-  "ink-paper": "墨纸",
-  bamboo: "青简",
-  night: "夜航",
-};
+const VALID_FONT_SIZES = [15, 16, 17, 18, 20] as const;
+const VALID_MEASURES = [
+  { value: 680, label: "窄（约 38 字）" },
+  { value: 780, label: "适中" },
+  { value: 900, label: "宽" },
+] as const;
 
-export function normalizePaperTheme(raw: unknown): PaperTheme {
-  if (raw === "ink-paper" || raw === "light") return "ink-paper";
-  if (raw === "bamboo") return "bamboo";
-  if (raw === "night" || raw === "dark") return "night";
+function normalizeTheme(value: unknown): WorkbenchTheme {
+  if (value === "night" || value === "dark") return "night";
+  if (value === "paper" || value === "light" || value === "ink-paper" || value === "bamboo") return "paper";
   return "auto";
 }
 
-export function normalizeTypographyPrefs(raw: unknown): EditorTypographyPrefs {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return DEFAULT_TYPOGRAPHY;
-  const obj = raw as Record<string, unknown>;
-  const font: EditorFont = obj.font === "sans" || obj.font === "kai" ? obj.font : "serif";
-  const fontSize: 15 | 16 | 17 | 18 =
-    obj.fontSize === 15 || obj.fontSize === 16 || obj.fontSize === 17 || obj.fontSize === 18
-      ? obj.fontSize
-      : 16;
-  const measure: 720 | 820 | 960 =
-    obj.measure === 720 || obj.measure === 820 || obj.measure === 960 ? obj.measure : 820;
-  return { font, fontSize, measure };
+function normalizeMeasure(value: unknown): number {
+  if (typeof value !== "number") return DEFAULT_PREFS.measure;
+  if (value <= 730) return 680;
+  if (value <= 860) return 780;
+  return 900;
 }
 
-export function applyAppearancePreferences(
-  root: HTMLElement,
-  theme: PaperTheme,
-  typography: EditorTypographyPrefs,
-  prefersDark = false,
-): void {
-  if (theme === "auto") {
-    root.dataset.theme = prefersDark ? "night" : "ink-paper";
-    root.dataset.themeMode = "auto";
-  } else {
-    root.dataset.theme = theme;
-    root.dataset.themeMode = theme;
-  }
-  root.style.setProperty("--editor-font-family", FONT_STACKS[typography.font]);
-  root.style.setProperty("--editor-font-size", `${typography.fontSize}px`);
-  root.style.setProperty("--editor-measure", `${typography.measure}px`);
-}
-
-function readStoredTheme(): PaperTheme {
+function readStoredPrefs(): AppearancePrefs {
   try {
-    return normalizePaperTheme(localStorage.getItem(APPEARANCE_STORAGE_KEYS.theme));
+    const raw = window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
+    if (!raw) return DEFAULT_PREFS;
+    const parsed = JSON.parse(raw) as Partial<AppearancePrefs & { theme?: string }>;
+    const theme = normalizeTheme(parsed.theme);
+    const font: EditorFontChoice =
+      parsed.font === "editorial" || parsed.font === "sans" || parsed.font === "classic"
+        ? parsed.font
+        : DEFAULT_PREFS.font;
+    const fontSize =
+      typeof parsed.fontSize === "number" && (VALID_FONT_SIZES as readonly number[]).includes(parsed.fontSize)
+        ? parsed.fontSize
+        : DEFAULT_PREFS.fontSize;
+    const measure = normalizeMeasure(parsed.measure);
+    return { theme, font, fontSize, measure };
   } catch {
-    return "auto";
+    return DEFAULT_PREFS;
   }
 }
 
-function readStoredTypography(): EditorTypographyPrefs {
+function savePrefs(prefs: AppearancePrefs): void {
   try {
-    const raw = localStorage.getItem(APPEARANCE_STORAGE_KEYS.typography);
-    return raw ? normalizeTypographyPrefs(JSON.parse(raw)) : DEFAULT_TYPOGRAPHY;
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {
-    return DEFAULT_TYPOGRAPHY;
+    // Ignore storage quota / privacy mode failures.
   }
 }
 
-function nodeContains(container: HTMLElement | null, target: unknown): boolean {
-  if (!container || !target || typeof target !== "object") return false;
-  if (container === target) return true;
-  if (typeof container.contains === "function") {
-    try {
-      return container.contains(target as Node);
-    } catch {
-      // Fall back to parentElement walking for minimal fake DOM nodes.
-    }
-  }
-  let cur = (target as { parentElement?: HTMLElement | null }).parentElement ?? null;
-  while (cur) {
-    if (cur === container) return true;
-    cur = cur.parentElement ?? null;
-  }
-  return false;
-}
-
-function parseHostThemeMessage(data: unknown): "light" | "dark" | "auto" | null {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-  const payload = data as Record<string, unknown>;
-  const type = typeof payload.type === "string" ? payload.type : "";
-  if (type !== "dsh:theme" && type !== "zhizhang:host-theme" && type !== "theme-change") {
-    return null;
-  }
-  const raw = payload.theme ?? payload.colorScheme ?? payload.mode;
+function resolveColorScheme(raw: unknown): "light" | "dark" | null {
   if (raw === "dark" || raw === "night") return "dark";
-  if (raw === "light" || raw === "ink-paper" || raw === "bamboo") return "light";
-  if (raw === "auto" || raw === "system" || raw === null) return "auto";
+  if (raw === "light" || raw === "paper" || raw === "ink-paper" || raw === "bamboo") return "light";
   return null;
 }
 
-/**
- * Upgrades `#theme-toggle` into a 3-paper-theme + host-auto + reader-typography
- * control without inventing extra top-bar `#id` attributes.
- */
-export function createAppearancePopover(button: HTMLButtonElement) {
-  const root = document.documentElement;
-  let theme: PaperTheme = readStoredTheme();
-  let typography: EditorTypographyPrefs = readStoredTypography();
-  let popover: HTMLElement | null = null;
-  let hostThemeOverride: "light" | "dark" | null = null;
+export function createAppearanceController(options: {
+  readonly toggleButton: HTMLButtonElement;
+  readonly popover: HTMLElement;
+}) {
+  let prefs = readStoredPrefs();
+  let hostColorScheme: "light" | "dark" | null = resolveColorScheme(
+    new URLSearchParams(window.location.search).get("theme"),
+  );
+  const mediaQuery =
+    typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
-  const mql = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
-  const isHostDark = () => (hostThemeOverride !== null ? hostThemeOverride === "dark" : (mql?.matches ?? false));
-
-  function sync(): void {
-    applyAppearancePreferences(root, theme, typography, isHostDark());
-    button.textContent = `外观·${THEME_LABELS[theme]}`;
-    button.setAttribute("aria-label", `切换纸面主题与正文排版（当前：${THEME_LABELS[theme]}）`);
-    try {
-      localStorage.setItem(APPEARANCE_STORAGE_KEYS.theme, theme);
-      localStorage.setItem(APPEARANCE_STORAGE_KEYS.typography, JSON.stringify(typography));
-    } catch {
-      // Ignore storage failures in sandboxed browsers.
-    }
+  function effectiveTheme(): "paper" | "night" {
+    if (prefs.theme === "paper" || prefs.theme === "night") return prefs.theme;
+    if (hostColorScheme) return hostColorScheme === "dark" ? "night" : "paper";
+    return mediaQuery?.matches ? "night" : "paper";
   }
 
-  function closePopover(restoreFocus = false): void {
-    if (!popover || popover.hidden) return;
-    popover.hidden = true;
-    button.setAttribute("aria-expanded", "false");
-    if (restoreFocus) {
-      button.focus?.();
-    }
+  function apply(): void {
+    const root = document.documentElement;
+    const resolved = effectiveTheme();
+    root.dataset.theme = resolved === "night" ? "night" : "paper";
+    root.dataset.themeMode = prefs.theme;
+    root.style.setProperty("--editor-font-family", FONT_STACKS[prefs.font]);
+    root.style.setProperty("--editor-font-size", `${prefs.fontSize}px`);
+    root.style.setProperty("--editor-measure", `${prefs.measure}px`);
+    paintPopover();
+  }
+
+  function update(patch: Partial<AppearancePrefs>): void {
+    prefs = { ...prefs, ...patch };
+    savePrefs(prefs);
+    apply();
   }
 
   function paintPopover(): void {
-    if (!popover) return;
-    popover.replaceChildren();
+    const pop = options.popover;
+    pop.replaceChildren();
 
-    const makeGroup = <T extends string | number>(
-      title: string,
-      options: ReadonlyArray<readonly [T, string]>,
-      activeValue: T,
-      onPick: (val: T) => void,
-      withSwatch = false,
-    ) => {
-      const wrap = document.createElement("div");
-      wrap.className = "appearance-group";
-      const label = document.createElement("span");
-      label.className = "field-label";
-      label.textContent = title;
-      const row = document.createElement("div");
-      row.className = "actions";
-      for (const [val, text] of options) {
-        const optBtn = document.createElement("button");
-        optBtn.type = "button";
-        optBtn.textContent = text;
-        if (withSwatch && optBtn.dataset) {
-          optBtn.dataset.swatch = String(val);
-        }
-        if (val === activeValue) optBtn.className = "active";
-        optBtn.onclick = (event?: MouseEvent) => {
-          event?.stopPropagation?.();
-          onPick(val);
-          sync();
-          paintPopover();
-        };
-        row.append(optBtn);
-      }
-      wrap.append(label, row);
-      return wrap;
+    const makeGroup = (title: string, buttons: readonly HTMLButtonElement[]): HTMLElement => {
+      const section = el("div", { className: "appearance-group" });
+      section.append(el("span", { className: "field-label", text: title }));
+      const row = el("div", { className: "actions" });
+      row.append(...buttons);
+      section.append(row);
+      return section;
     };
 
-    popover.append(
-      makeGroup(
-        "纸面主题（全局）",
-        [["auto", "跟随宿主"], ["ink-paper", "墨纸"], ["bamboo", "青简"], ["night", "夜航"]],
-        theme,
-        (next) => {
-          theme = next;
-        },
-        true,
-      ),
-      makeGroup(
-        "正文字体（仅画布）",
-        [["serif", "宋体"], ["sans", "黑体"], ["kai", "楷体"]],
-        typography.font,
-        (font) => {
-          typography = { ...typography, font };
-        },
-      ),
-      makeGroup(
-        "正文字号",
-        [[15, "15px"], [16, "16px"], [17, "17px"], [18, "18px"]],
-        typography.fontSize,
-        (fontSize) => {
-          typography = { ...typography, fontSize };
-        },
-      ),
-      makeGroup(
-        "正文行宽",
-        [[720, "720px"], [820, "820px"], [960, "960px"]],
-        typography.measure,
-        (measure) => {
-          typography = { ...typography, measure };
-        },
-      ),
+    const themeChoices: readonly { id: WorkbenchTheme; label: string }[] = [
+      { id: "paper", label: "浅纸" },
+      { id: "night", label: "夜炭" },
+      { id: "auto", label: "跟随宿主" },
+    ];
+    const themeButtons = themeChoices.map((item) =>
+      createButton({
+        label: item.label,
+        variant: "ghost",
+        size: "sm",
+        active: prefs.theme === item.id,
+        pressed: prefs.theme === item.id,
+        className: "appearance-choice",
+        dataset: { swatch: item.id },
+        onClick: () => update({ theme: item.id }),
+      }),
+    );
+
+    const fontChoices: readonly { id: EditorFontChoice; label: string }[] = [
+      { id: "editorial", label: "宋体" },
+      { id: "sans", label: "黑体" },
+      { id: "classic", label: "楷体" },
+    ];
+    const fontButtons = fontChoices.map((item) =>
+      createButton({
+        label: item.label,
+        variant: "ghost",
+        size: "sm",
+        active: prefs.font === item.id,
+        pressed: prefs.font === item.id,
+        className: "appearance-choice",
+        onClick: () => update({ font: item.id }),
+      }),
+    );
+
+    const sizeButtons = VALID_FONT_SIZES.map((size) =>
+      createButton({
+        label: `${size}px`,
+        variant: "ghost",
+        size: "sm",
+        active: prefs.fontSize === size,
+        pressed: prefs.fontSize === size,
+        className: "appearance-choice tabular",
+        onClick: () => update({ fontSize: size }),
+      }),
+    );
+
+    const measureButtons = VALID_MEASURES.map((item) =>
+      createButton({
+        label: item.label,
+        variant: "ghost",
+        size: "sm",
+        active: prefs.measure === item.value,
+        pressed: prefs.measure === item.value,
+        className: "appearance-choice",
+        onClick: () => update({ measure: item.value }),
+      }),
+    );
+
+    pop.append(
+      makeGroup("纸面明暗", themeButtons),
+      makeGroup("正文字体", fontButtons),
+      makeGroup("正文字号", sizeButtons),
+      makeGroup("正文行宽", measureButtons),
     );
   }
 
-  const onMediaChange = () => {
-    if (theme === "auto") sync();
-  };
-  if (typeof mql?.addEventListener === "function") {
-    mql.addEventListener("change", onMediaChange);
-  } else if (typeof (mql as { addListener?: (fn: () => void) => void } | null)?.addListener === "function") {
-    (mql as { addListener: (fn: () => void) => void }).addListener(onMediaChange);
+  function close(): void {
+    options.popover.hidden = true;
+    options.toggleButton.setAttribute("aria-expanded", "false");
   }
 
-  const onHostMessage = (event: MessageEvent) => {
+  function open(): void {
+    paintPopover();
+    options.popover.hidden = false;
+    options.toggleButton.setAttribute("aria-expanded", "true");
+  }
+
+  options.toggleButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (options.popover.hidden) open();
+    else close();
+  });
+
+  document.addEventListener("click", (event) => {
+    if (options.popover.hidden) return;
+    const target = event.target as Node | null;
+    if (target && !options.popover.contains(target) && !options.toggleButton.contains(target)) {
+      close();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !options.popover.hidden) {
+      close();
+      options.toggleButton.focus();
+    }
+  });
+
+  mediaQuery?.addEventListener?.("change", () => {
+    if (prefs.theme === "auto") apply();
+  });
+
+  window.addEventListener("message", (event) => {
+    const data = event.data as
+      | {
+          type?: string;
+          theme?: unknown;
+          colorScheme?: unknown;
+          tokens?: Record<string, string>;
+        }
+      | null
+      | undefined;
+    if (!data || typeof data !== "object") return;
     if (
-      typeof location !== "undefined" &&
-      typeof location.origin === "string" &&
-      location.origin &&
-      location.origin !== "null" &&
-      event.origin &&
-      event.origin !== location.origin
+      data.type === "dsh:theme" ||
+      data.type === "zhizhang:host-theme" ||
+      data.type === "theme-change"
     ) {
-      return;
+      const nextScheme = resolveColorScheme(data.colorScheme ?? data.theme);
+      if (nextScheme) {
+        hostColorScheme = nextScheme;
+        if (prefs.theme === "auto") apply();
+      }
+      if (data.tokens && typeof data.tokens === "object") {
+        const hostSize = data.tokens["--dsh-content-font-size"];
+        if (hostSize && /^\d+(?:\.\d+)?px$/u.test(hostSize)) {
+          const parsed = Math.round(Number.parseFloat(hostSize));
+          if (parsed >= 14 && parsed <= 22 && prefs.theme === "auto") {
+            document.documentElement.style.setProperty("--editor-font-size", `${parsed}px`);
+          }
+        }
+      }
     }
-    const parsed = parseHostThemeMessage(event.data);
-    if (!parsed) return;
-    hostThemeOverride = parsed === "auto" ? null : parsed;
-    if (theme === "auto") sync();
+  });
+
+  apply();
+  return {
+    apply,
+    close,
+    getPrefs: () => prefs,
   };
-  window.addEventListener?.("message", onHostMessage);
-
-  const onDocumentKeyDown = (event: KeyboardEvent) => {
-    if (event.key === "Escape" && popover && !popover.hidden) {
-      event.preventDefault?.();
-      closePopover(true);
-    }
-  };
-  document.addEventListener?.("keydown", onDocumentKeyDown);
-
-  const onDocumentClick = (event: Event) => {
-    if (!popover || popover.hidden) return;
-    const target = event.target;
-    const composed = typeof event.composedPath === "function" ? event.composedPath() : null;
-    if (composed && (composed.includes(popover) || composed.includes(button))) return;
-    if (nodeContains(popover, target) || nodeContains(button, target)) return;
-    closePopover(true);
-  };
-  document.addEventListener?.("click", onDocumentClick);
-
-  sync();
-
-  button.setAttribute("aria-expanded", "false");
-  button.onclick = () => {
-    if (!popover) {
-      popover = document.createElement("div");
-      popover.className = "appearance-popover";
-      popover.setAttribute("role", "dialog");
-      popover.setAttribute("aria-label", "纸面主题与正文排版");
-      popover.hidden = true;
-      popover.addEventListener?.("click", (event) => event.stopPropagation?.());
-      (button.parentElement ?? document.body).append(popover);
-    }
-    const willOpen = popover.hidden;
-    if (willOpen) {
-      paintPopover();
-      popover.hidden = false;
-      button.setAttribute("aria-expanded", "true");
-      const activeBtn = popover.querySelector<HTMLButtonElement>("button.active") ?? popover.querySelector<HTMLButtonElement>("button");
-      activeBtn?.focus?.();
-    } else {
-      closePopover(true);
-    }
-  };
-
-  function destroy(): void {
-    if (typeof mql?.removeEventListener === "function") {
-      mql.removeEventListener("change", onMediaChange);
-    } else if (typeof (mql as { removeListener?: (fn: () => void) => void } | null)?.removeListener === "function") {
-      (mql as { removeListener: (fn: () => void) => void }).removeListener(onMediaChange);
-    }
-    window.removeEventListener?.("message", onHostMessage);
-    document.removeEventListener?.("keydown", onDocumentKeyDown);
-    document.removeEventListener?.("click", onDocumentClick);
-    popover?.remove?.();
-    popover = null;
-  }
-
-  return { sync, close: closePopover, destroy };
 }

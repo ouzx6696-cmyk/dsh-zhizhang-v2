@@ -1,6 +1,7 @@
 import type { LlmTransport } from "./writing.ts";
 
-// Host interfaces used by the workbench, aligned with DsH 0.2.2-rc.5.
+// Host interfaces used by the workbench, aligned with DSH 0.3.0-rc.5 / 0.4.0-rc.1
+// (with legacy register(tool, { when }) fallback retained for transitional hosts).
 export interface HostAgent {
   readonly id: string;
 }
@@ -30,16 +31,40 @@ export interface HostLogger {
   info?(message: string, details?: Record<string, unknown>): void;
 }
 
-/** `tools.register` accepts the upstream tool shape produced by the tools adapter. */
+/** Upstream DSH 0.3/0.4 ToolRegistry shape passed to `ctx.tools.include(registry)`. */
+export interface HostToolRegistry<TTool = unknown> {
+  register(tool: TTool): Disposer;
+  include?(registry: HostToolRegistry<TTool>): Disposer;
+  get(name: string, scope?: unknown): TTool | undefined;
+  getAll(scope?: unknown): readonly TTool[];
+}
+
+/**
+ * `ctx.tools` in DSH 0.3.0-rc.5 / 0.4.0-rc.1 exposes `include(registry)` for
+ * per-agent tool scoping (`AgentToolRegistry`), while older hosts used
+ * `register(tool, { when })`. Both are supported.
+ */
 export interface HostToolRegistrar<TTool = unknown> {
-  register(tool: TTool, options?: { when: (context: { agent: HostAgent }) => boolean }): Disposer;
+  include?(registry: HostToolRegistry<TTool>): Disposer;
+  register?(tool: TTool, options?: { when: (context: { agent: HostAgent }) => boolean }): Disposer;
+}
+
+export interface HostAgentsService {
+  list(): readonly HostAgent[];
+}
+
+export interface HostSystemPromptContext {
+  readonly session?: { readonly id?: string };
+  readonly scope?: unknown;
+  readonly agent?: HostAgent;
+  readonly signal?: AbortSignal;
 }
 
 export interface HostSystemPromptSection {
   readonly name: string;
   readonly order: number;
   readonly interpolate?: boolean;
-  readonly text: (context: { agent?: HostAgent }) => string;
+  readonly text: (context: HostSystemPromptContext) => string;
 }
 
 export interface HostSystemPromptRegistrar {
@@ -47,21 +72,23 @@ export interface HostSystemPromptRegistrar {
 }
 
 /**
- * Cordis-style plugin context. `get`/`inject` are optional on purpose: older
- * hosts only expose services as properties, and both paths must keep working.
+ * Cordis-style plugin context. `get`/`inject`/`on` are optional on purpose so
+ * older hosts and minimal test harnesses continue to work seamlessly.
  */
 export interface DsHPluginContext {
   readonly connection: HostConnection;
   readonly llm: LlmTransport;
   readonly logger: HostLogger;
   readonly tools?: HostToolRegistrar;
+  readonly agents?: HostAgentsService;
   readonly systemPrompt?: HostSystemPromptRegistrar;
   get?<T = unknown>(name: string): T | undefined;
   inject?(deps: readonly string[], callback: (sub: DsHPluginContext) => void): Disposer | void;
+  on?(event: string, listener: (...args: unknown[]) => void, options?: { readonly prepend?: boolean }): Disposer;
   effect(setup: () => Disposer, name: string): void;
 }
 
-export type HostServiceName = "connection" | "llm" | "tools" | "systemPrompt";
+export type HostServiceName = "connection" | "llm" | "tools" | "agents" | "systemPrompt";
 
 export interface HostServiceContract {
   readonly name: HostServiceName;
@@ -80,25 +107,31 @@ export const HOST_SERVICE_CONTRACTS: readonly HostServiceContract[] = [
     name: "connection",
     required: true,
     purpose: "注册 /api/zhizhang/* HTTP 路由",
-    source: "DsH 0.2.2-rc.5 · ctx.connection.fetch.register",
+    source: "DSH 0.3.0-rc.5 / 0.4.0-rc.1 · 已核对源码 · ctx.connection.fetch.register",
   },
   {
     name: "llm",
     required: true,
     purpose: "生成候选稿、提案与微改写所需的流式模型调用",
-    source: "DsH 0.2.2-rc.5 · ctx.llm.prepareCall",
+    source: "DSH 0.3.0-rc.5 / 0.4.0-rc.1 · 已核对源码 · ctx.llm.prepareCall",
   },
   {
     name: "tools",
     required: false,
-    purpose: "注册全套 DsH 共创与渐进披露对话工具（核心 3 + 番茄 18 + 头条 2）",
-    source: "DsH 0.2.2-rc.5 · ctx.tools.register",
+    purpose: "按产品线动态向已绑定会话暴露 DsH 共创与渐进披露对话工具",
+    source: "DSH 0.3.0-rc.5 / 0.4.0-rc.1 · 已核对源码 · ctx.tools.include(AgentToolRegistry)",
+  },
+  {
+    name: "agents",
+    required: false,
+    purpose: "读取当前已恢复会话并在 agent/created 时同步会话级工具集",
+    source: "DSH 0.3.0-rc.5 / 0.4.0-rc.1 · 已核对源码 · ctx.agents.list",
   },
   {
     name: "systemPrompt",
     required: false,
     purpose: "注入轻量级渐进披露协同系统提示（当前作品/章节焦点、协作模式、已挂载技法目录）",
-    source: "DsH 0.2.2-rc.5 · ctx.systemPrompt.section",
+    source: "DSH 0.3.0-rc.5 / 0.4.0-rc.1 · 已核对源码 · ctx.systemPrompt.section",
   },
 ];
 

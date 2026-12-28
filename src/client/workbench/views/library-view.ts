@@ -21,6 +21,18 @@ const TECHNIQUE_CATEGORIES = [
   { value: "narrative", label: "叙事通用" },
 ] as const;
 
+const CATEGORY_LABEL_MAP: Readonly<Record<string, string>> = Object.fromEntries(
+  TECHNIQUE_CATEGORIES.map((c) => [c.value, c.label]),
+);
+
+const STAGE_LABEL_MAP: Readonly<Record<string, string>> = {
+  plan: "规划",
+  write: "写作",
+  review: "审稿",
+  refine: "精修",
+  deslop: "去套话",
+};
+
 function createCheckboxField(name: string, labelText: string): HTMLLabelElement {
   const label = document.createElement("label");
   label.className = "check";
@@ -104,17 +116,17 @@ export function createLibraryView(
     if (kind === "techniques") {
       toolbar.append(
         createButton({
-          label: "导入 SKILL.md",
+          label: "导入技法文档",
           variant: "secondary",
           size: "sm",
           onClick: () =>
             void host.perform(async () => {
               const skillMd = await host.modal.prompt({
-                title: "导入标准 SKILL.md（纯提示词沙箱）",
-                message: "请粘贴 SKILL.md 全文。导入前将自动校验大小（≤ 128 KiB）、剥离脚本/Hook/工具声明并展示预览。",
-                label: "SKILL.md 原文",
-                placeholder: "---\nname: 去AI味写法\nstage_bindings: [write, deslop]\n---\n\n...",
-                confirmLabel: "沙箱解析预览",
+                title: "导入技法文档（纯文本规范）",
+                message: "请粘贴技法规范全文。导入前将自动校验大小（≤ 128 KiB）、过滤非文本脚本并展示预览。",
+                label: "技法文档原文",
+                placeholder: "---\nname: 去套话写法\nstage_bindings: [write, deslop]\n---\n\n...",
+                confirmLabel: "解析预览",
               });
               if (!skillMd?.trim()) return;
               const targetScope = scopeFilter === "project" && projectId ? "project" : "global";
@@ -124,18 +136,19 @@ export function createLibraryView(
                 scope: targetScope,
                 ...(targetScope === "project" && projectId ? { projectId } : {}),
               });
+              const stageLabels = preview.stageBindings.map((s) => STAGE_LABEL_MAP[s] ?? s);
               const details: string[] = [
                 `标题：${preview.title}`,
-                `适用阶段：${preview.stageBindings.join(" / ") || "write"}`,
+                `适用阶段：${stageLabels.join(" / ") || "写作"}`,
                 preview.strippedCapabilities.length > 0
-                  ? `已自动剥离危险/非提示词字段：${preview.strippedCapabilities.join("、")}`
-                  : "未检出需剥离的脚本/Hook/工具字段",
+                  ? `已自动忽略非正文声明：${preview.strippedCapabilities.join("、")}`
+                  : "未检出非正文声明字段",
                 ...preview.warnings.map((w) => `提示：${w}`),
                 `正文字数摘要：${preview.rawPreview.slice(0, 140).replace(/\s+/gu, " ")}`,
               ];
               const confirmed = await host.modal.confirm({
-                title: "确认导入标准 SKILL.md（沙箱预览）",
-                message: `将以「${targetScope === "global" ? "全局共享" : "本书专属"}」纯提示词 Skill 入库，确认继续？`,
+                title: "确认导入技法文档",
+                message: `将以「${targetScope === "global" ? "全局共享" : "本书专属"}」技法卡入库，确认继续？`,
                 details,
                 confirmLabel: "确认入库",
               });
@@ -146,7 +159,7 @@ export function createLibraryView(
                 scope: targetScope,
                 ...(targetScope === "project" && projectId ? { projectId } : {}),
               });
-              host.notice(`Skill「${preview.title}」已通过沙箱导入`);
+              host.notice(`技法「${preview.title}」已导入`);
               await refresh();
             }),
         }),
@@ -303,7 +316,7 @@ export function createLibraryView(
       const createDrawer = document.createElement("details");
       createDrawer.className = "disclosure";
       const createSummary = document.createElement("summary");
-      createSummary.textContent = "手动新增拆书样本（也可交由 DsH Agent 拆解后提案入库）";
+      createSummary.textContent = "手动新增拆书样本（也可交由写作助手拆解后提案入库）";
       createDrawer.append(createSummary, form);
 
       container.append(
@@ -365,9 +378,9 @@ export function createLibraryView(
         rows: 2,
       });
       const conflictGroupField = createInput({
-        label: "互斥冲突组（可选，同组技法仅生效最高分 1 张）",
+        label: "互斥分类（可选，同分类技法仅生效优先级最高 1 张）",
         name: "conflictGroup",
-        placeholder: "例如：dialogue_style / pacing_hook",
+        placeholder: "例如：对话风格 / 节奏钩子",
       });
       const positiveExampleField = createInput({
         kind: "textarea",
@@ -436,7 +449,7 @@ export function createLibraryView(
       const createDrawer = document.createElement("details");
       createDrawer.className = "disclosure";
       const createSummary = document.createElement("summary");
-      createSummary.textContent = "手动新增写作技法卡片（也可导入 SKILL.md 或由 DsH Agent 提案入库）";
+      createSummary.textContent = "手动新增写作技法卡片（也可导入技法文档或由写作助手提案入库）";
       createDrawer.append(createSummary, form);
 
       container.append(
@@ -458,8 +471,7 @@ export function createLibraryView(
     } else {
       for (const item of items) {
         const scopeBadge = item.overrideOfId ? "本书覆写全局" : item.scope === "global" ? "全局共享" : "本书专属";
-        const skillTag = kind === "techniques" && (item as TechniqueCardDto).assetKind === "skill" ? " · [Skill]" : "";
-        const eyebrow = `[${scopeBadge}]${skillTag}${item.pacing ? ` · ${item.pacing}` : ""}`;
+        const eyebrow = `${scopeBadge}${item.pacing ? ` · ${item.pacing}` : ""}`;
         const itemBody: HTMLElement[] = [];
 
         if (kind === "deconstruct") {
@@ -471,14 +483,16 @@ export function createLibraryView(
           itemBody.push(el("p", dec.excerpt.slice(0, 180) + (dec.excerpt.length > 180 ? "…" : "")));
         } else {
           const tech = item as TechniqueCardDto;
-          const stageNote = tech.stageBindings?.length ? `阶段: ${tech.stageBindings.join("/")}` : "";
+          const catLabel = CATEGORY_LABEL_MAP[tech.category] ?? tech.category;
+          const stageNote = tech.stageBindings?.length
+            ? `适用：${tech.stageBindings.map((s) => STAGE_LABEL_MAP[s] ?? s).join(" / ")}`
+            : "";
           const refNote = tech.references?.length ? `参考附件 ${tech.references.length} 份` : "";
-          const groupNote = tech.conflictGroup ? `互斥组: ${tech.conflictGroup}` : "";
           const statsNote =
             tech.appliedCount && tech.appliedCount > 0
-              ? `实测应用 ${tech.appliedCount} 次 · 均分变化 ${(tech.avgQualityDelta ?? 0) >= 0 ? "+" : ""}${(tech.avgQualityDelta ?? 0).toFixed(1)}`
+              ? `实测应用 ${tech.appliedCount} 次 · 变化 ${(tech.avgQualityDelta ?? 0) >= 0 ? "+" : ""}${(tech.avgQualityDelta ?? 0).toFixed(1)}`
               : "";
-          const metaLine = [tech.category, groupNote, stageNote, refNote, statsNote, tech.triggerWhen, tech.sceneTags.join("、")]
+          const metaLine = [catLabel, stageNote, refNote, statsNote, tech.triggerWhen, tech.sceneTags.join("、")]
             .filter(Boolean)
             .join(" · ");
           if (metaLine) itemBody.push(el("p", metaLine, "setting-meta tabular"));
@@ -542,7 +556,7 @@ export function createLibraryView(
             if (kind === "techniques") {
               actions.append(
                 createButton({
-                  label: "带此技法交办 Agent",
+                  label: "带此技法交办写作助手",
                   variant: "secondary",
                   size: "sm",
                   onClick: () => {

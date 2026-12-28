@@ -36,6 +36,7 @@ export interface WorkbenchShellHost {
     submit: (values: Record<string, string>, form: HTMLFormElement) => Promise<unknown> | void,
   ): void;
   bindClick(id: string, handler: () => Promise<unknown> | void): void;
+  locateParagraph(paragraphText: string, lineIndex?: number | null): void;
   readonly modal: ModalController;
 }
 
