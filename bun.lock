@@ -1,0 +1,25 @@
+{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "@zhizhang/dsh-workbench",
+      "devDependencies": {
+        "@deepseek-ai/schemastery": "3.21.0",
+        "typescript": "5.8.3",
+      },
+      "peerDependencies": {
+        "@deepseek-ai/schemastery": ">=3.20.1 <4",
+      },
+    },
+  },
+  "packages": {
+    "@deepseek-ai/cosmokit": ["@deepseek-ai/cosmokit@1.11.0", "", {}, "sha512-rknJba2sYuNTcLDb3GPAXctgCLjxvvzFRyRzIZBWBCfIcOstcS6qBtoCUdK6/aCueosGb5OLQylggwvvyIwjSg=="],
+
+    "@deepseek-ai/schemastery": ["@deepseek-ai/schemastery@3.21.0", "", { "dependencies": { "@deepseek-ai/cosmokit": "~1.11.0", "@standard-schema/spec": "^1.1.0" } }, "sha512-m0oiKPmVIQG/m4a7Q3sN4vkTkaznsJXpFivkQP6OISwXJeXwmgM8iKXSytjVkcll3Z0jotawav6ipnoKbzaLog=="],
+
+    "@standard-schema/spec": ["@standard-schema/spec@1.1.0", "", {}, "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w=="],
+
+    "typescript": ["typescript@5.8.3", "", { "bin": { "tsc": "bin/tsc", "tsserver": "bin/tsserver" } }, "sha512-p1diW6TqL9L07nNxvRMM7hMMw4c5XOo/1ibL4aAIGmSAt9slTE1Xgw5KWuof2uTOvCg9BY7ZRi+GaF+7sfgPeQ=="],
+  }
+}

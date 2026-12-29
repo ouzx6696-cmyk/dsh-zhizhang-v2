@@ -1,7 +1,11 @@
 interface DsHReact {
   useRef<T>(initial: T): { current: T };
   useEffect(effect: () => (() => void) | void, deps: readonly unknown[]): void;
-  createElement(tag: string, props: Record<string, unknown> | null, ...children: unknown[]): unknown;
+  createElement(
+    tag: string | ((props?: Record<string, unknown>) => unknown),
+    props: Record<string, unknown> | null,
+    ...children: unknown[]
+  ): unknown;
 }
 
 interface DsHSlotContext {
@@ -15,10 +19,31 @@ interface DsHThemeState {
   readonly active?: { readonly colorScheme?: "light" | "dark" | string };
 }
 
+interface DsHPluginRowLike {
+  readonly id?: string;
+  readonly name?: string;
+  readonly plugin?: string;
+  readonly packageName?: string;
+}
+
+export interface DsHPluginSubject {
+  readonly kind?: string;
+  readonly id?: string;
+  readonly name?: string;
+  readonly packageName?: string;
+  readonly row?: DsHPluginRowLike;
+  readonly pkg?: {
+    readonly id?: string;
+    readonly name?: string;
+    readonly packageName?: string;
+    readonly rows?: readonly DsHPluginRowLike[];
+  };
+}
+
 interface FrameProps {
   readonly apiBase?: string;
   readonly sessionId?: string;
-  readonly subject?: string | { readonly id?: string; readonly name?: string };
+  readonly subject?: string | DsHPluginSubject;
   readonly useTheme?: <T>(selector: (state: DsHThemeState) => T) => T;
   readonly inputActions?: {
     captureInsertion(): unknown;
@@ -45,6 +70,7 @@ interface DsHHostWindow extends Window {
 
 export type WorkbenchSlotView = "main" | "conversation" | "settings";
 
+export const CLIENT_SLOT_INJECT = ["slots", "theme"] as const;
 export const WORKBENCH_IFRAME_SANDBOX =
   "allow-scripts allow-same-origin allow-forms allow-modals allow-downloads";
 export const WORKBENCH_IFRAME_REFERRER_POLICY = "same-origin";
@@ -82,13 +108,36 @@ function readHostThemePayload(colorScheme?: string): {
   return { type: "zhizhang:host-theme", colorScheme: scheme, tokens };
 }
 
-function matchesZhizhangSubject(subject: FrameProps["subject"]): boolean {
-  if (!subject) return true;
-  const raw = typeof subject === "string"
-    ? subject
-    : (typeof subject.id === "string" ? subject.id : typeof subject.name === "string" ? subject.name : "");
-  if (!raw) return true;
-  return raw.includes("zhizhang");
+/**
+ * Evaluates the DSH 0.4.0 `plugins.bundle.settings` `subject` (`{ kind: 'bundle', pkg: { name, rows } }`
+ * or `{ kind: 'row', pkg, row }`) and returns `false` for unrelated bundles so Zhizhang never leaks into
+ * other plugins' settings pages.
+ */
+export function matchesZhizhangSubject(subject: FrameProps["subject"]): boolean {
+  if (subject === undefined || subject === null) return true;
+  if (typeof subject === "string") {
+    return subject.toLowerCase().includes("zhizhang");
+  }
+  if (typeof subject !== "object") return false;
+  const candidates: Array<unknown> = [
+    subject.id,
+    subject.name,
+    subject.packageName,
+    subject.pkg?.id,
+    subject.pkg?.name,
+    subject.pkg?.packageName,
+    subject.row?.id,
+    subject.row?.name,
+    subject.row?.plugin,
+    subject.row?.packageName,
+  ];
+  if (Array.isArray(subject.pkg?.rows)) {
+    for (const row of subject.pkg.rows) {
+      if (!row || typeof row !== "object") continue;
+      candidates.push(row.id, row.name, row.plugin, row.packageName);
+    }
+  }
+  return candidates.some((value) => typeof value === "string" && value.toLowerCase().includes("zhizhang"));
 }
 
 function ensureTrailingSlash(url: URL): URL {
@@ -194,7 +243,14 @@ export function createWorkbenchFrameProps(options?: {
     referrerPolicy: WORKBENCH_IFRAME_REFERRER_POLICY,
     allow: WORKBENCH_IFRAME_ALLOW,
     "data-zhizhang-view": view,
-    style: { width: "100%", height: "100%", minHeight: "68vh", border: 0, display: "block" },
+    style: {
+      width: "100%",
+      height: "100%",
+      minHeight: "68vh",
+      border: 0,
+      display: "block",
+      ...(view === "conversation" ? { isolation: "isolate" } : {}),
+    },
   };
 }
 
@@ -263,13 +319,17 @@ export function registerWorkbenchSlots(ctx: DsHSlotContext, React: DsHReact): vo
     return React.createElement("iframe", { ...frameProps, key: props.sessionId, ref: frame, onLoad: pushTheme });
   }
 
-  function SettingsWorkbench(props?: FrameProps) {
-    if (!matchesZhizhangSubject(props?.subject)) return null;
+  function SettingsWorkbenchFrame(props?: FrameProps) {
     const frame = React.useRef<HTMLIFrameElement | null>(null);
     const frameProps = createWorkbenchFrameProps({ view: "settings", apiBase: props?.apiBase });
     const origin = new URL(String(frameProps.src)).origin;
     const pushTheme = useThemeBridge(frame, origin, props?.useTheme);
     return React.createElement("iframe", { ...frameProps, ref: frame, onLoad: pushTheme });
+  }
+
+  function SettingsWorkbench(props?: FrameProps) {
+    if (!matchesZhizhangSubject(props?.subject)) return null;
+    return React.createElement(SettingsWorkbenchFrame, (props ?? null) as Record<string, unknown> | null);
   }
 
   ctx.slots.inject("main", () =>
@@ -301,7 +361,7 @@ if (typeof window !== "undefined" && (window as DsHHostWindow).__ModuleLoader__)
     factory(require) {
       const React = require("react") as DsHReact;
       return {
-        inject: ["slots"],
+        inject: [...CLIENT_SLOT_INJECT],
         apply(ctx) {
           registerWorkbenchSlots(ctx, React);
         },

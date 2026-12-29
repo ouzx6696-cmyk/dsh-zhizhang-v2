@@ -255,13 +255,26 @@ export function applyWorkbench(
             (scoped) => {
               const registrar = getHostService<HostToolRegistrar<ZhizhangAgentToolDefinition>>(scoped, "tools");
               if (!registrar) return [];
-              const agentsService = getHostService<HostAgentsService>(scoped, "agents")
+              const initialAgents = getHostService<HostAgentsService>(scoped, "agents")
                 ?? getHostService<HostAgentsService>(ctx, "agents");
-              const mounted = mountZhizhangTools(registrar, workspace, true, agentsService, scoped);
+              const mounted = mountZhizhangTools(registrar, workspace, true, initialAgents, scoped);
               agentToolsRegistered = mounted.toolCount > 0;
               agentToolCount = mounted.toolCount;
               syncSessionTools = mounted.syncSession;
-              return mounted.disposers;
+              const agentsSyncDisposers = runInServiceScope(
+                scoped,
+                ["agents"],
+                "zhizhang: agent tools agents-sync",
+                (agentScope) => {
+                  const lateAgents = getHostService<HostAgentsService>(agentScope, "agents");
+                  if (lateAgents) mounted.attachAgents(lateAgents);
+                  return [];
+                },
+                (error) => {
+                  ctx.logger.warn?.("zhizhang: optional agents sync failed", { reason: describeError(error) });
+                },
+              );
+              return [...mounted.disposers, ...agentsSyncDisposers];
             },
             (error) => {
               agentToolsError = describeError(error);

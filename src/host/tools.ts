@@ -1,3 +1,4 @@
+import { ContractError } from "../contracts/index.ts";
 import {
   defineParameters,
   openOutputSchema,
@@ -23,6 +24,7 @@ export interface MountedZhizhangTools {
   readonly disposers: Disposer[];
   readonly toolCount: number;
   readonly registry?: ScopedAgentToolRegistry<HostToolDefinition>;
+  readonly attachAgents: (agents: HostAgentsService) => void;
   readonly syncAgent: (agent: HostAgent) => void;
   readonly syncSession: (sessionId: string) => void;
 }
@@ -34,7 +36,11 @@ export interface MountedZhizhangTools {
  *
  * Zero product-line rules or tool names are hardcoded in the Host layer.
  */
-export function createZhizhangAgentTools(workspace: AuthorWorkspace): readonly AgentToolSpec[] {
+export function createZhizhangAgentTools(
+  workspace: AuthorWorkspace,
+  options?: { readonly requireAgentContext?: boolean },
+): readonly AgentToolSpec[] {
+  const requireAgentContext = options?.requireAgentContext ?? false;
   return workspace.agentTools().map((spec) => ({
     name: spec.name,
     description: spec.description,
@@ -49,7 +55,12 @@ export function createZhizhangAgentTools(workspace: AuthorWorkspace): readonly A
         : openOutputSchema(spec.outputDescription),
     execute(args, exec) {
       const sessionId = exec.agent?.id;
-      if (!sessionId) return spec.execute(args);
+      if (!sessionId) {
+        if (requireAgentContext) {
+          throw new ContractError("gate.denied", { action: spec.name, reason: "agent-context-required" });
+        }
+        return spec.execute(args);
+      }
       workspace.assertAgentTarget(sessionId, args);
       const scoped = workspace.agentTools(sessionId).find((item) => item.name === spec.name)!;
       return scoped.execute({ ...args, ...(exec.callId ? { key: exec.callId } : {}) });
@@ -75,22 +86,37 @@ function allowedToolNamesForSession(
   return specs.filter((spec) => isToolAllowedForFocus(focus, spec)).map((spec) => spec.name);
 }
 
-function extractAgentFromEvent(args: readonly unknown[]): HostAgent | undefined {
+function extractEventTarget(args: readonly unknown[]): { agent?: HostAgent; sessionId?: string } {
   for (const arg of args) {
+    if (typeof arg === "string" && arg.trim()) {
+      return { sessionId: arg.trim() };
+    }
     if (!arg || typeof arg !== "object") continue;
-    const rec = arg as { id?: unknown; agent?: { id?: unknown }; session?: { id?: unknown } };
-    if (typeof rec.id === "string" && rec.id) return rec as HostAgent;
-    if (rec.agent && typeof rec.agent.id === "string" && rec.agent.id) return rec.agent as HostAgent;
-    if (rec.session && typeof rec.session.id === "string" && rec.session.id) return { id: rec.session.id };
+    const rec = arg as {
+      id?: unknown;
+      sessionId?: unknown;
+      agent?: { id?: unknown };
+      session?: { id?: unknown };
+    };
+    if (typeof rec.id === "string" && rec.id) return { agent: rec as HostAgent, sessionId: rec.id };
+    if (rec.agent && typeof rec.agent.id === "string" && rec.agent.id) {
+      return { agent: rec.agent as HostAgent, sessionId: rec.agent.id };
+    }
+    if (rec.session && typeof rec.session.id === "string" && rec.session.id) {
+      return { sessionId: rec.session.id };
+    }
+    if (typeof rec.sessionId === "string" && rec.sessionId) {
+      return { sessionId: rec.sessionId };
+    }
   }
-  return undefined;
+  return {};
 }
 
 /**
  * Mounts all workbench tools using DSH 0.3/0.4 `include(registry)` when
  * available, syncing per-agent allowed tool names by bound product line on
- * startup, `agent/created`, `agent-preset/selected`, and `focus.set`.
- * Falls back cleanly to legacy `register(tool, { when })` on older hosts.
+ * startup, late `agents` attachment, `agent/created`, `agent-preset/selected`,
+ * and `focus.set`. Falls back cleanly to legacy `register(tool, { when })`.
  */
 export function mountZhizhangTools(
   registrar: HostToolRegistrar<ZhizhangAgentToolDefinition> | undefined,
@@ -100,13 +126,20 @@ export function mountZhizhangTools(
   ctx?: Pick<DsHPluginContext, "on">,
 ): MountedZhizhangTools {
   if (!registrar || !enabled) {
-    return { disposers: [], toolCount: 0, syncAgent: () => {}, syncSession: () => {} };
+    return {
+      disposers: [],
+      toolCount: 0,
+      attachAgents: () => {},
+      syncAgent: () => {},
+      syncSession: () => {},
+    };
   }
-  const specs = createZhizhangAgentTools(workspace);
 
   if (typeof registrar.include === "function") {
+    const specs = createZhizhangAgentTools(workspace, { requireAgentContext: true });
     const { registry, disposer } = registerHostToolRegistry(registrar, specs);
     const disposers: Disposer[] = [disposer];
+    let liveAgents: HostAgentsService | undefined = agentsService;
 
     const syncAgent = (agent: HostAgent): void => {
       if (!agent?.id) return;
@@ -116,7 +149,7 @@ export function mountZhizhangTools(
     const syncSession = (sessionId: string): void => {
       if (!sessionId) return;
       const names = allowedToolNamesForSession(workspace, specs, sessionId);
-      const matched = agentsService?.list?.().find((agent) => agent.id === sessionId);
+      const matched = liveAgents?.list?.().find((agent) => agent.id === sessionId);
       if (matched) {
         registry.set(matched, names);
       } else {
@@ -124,15 +157,23 @@ export function mountZhizhangTools(
       }
     };
 
-    for (const agent of agentsService?.list?.() ?? []) {
-      syncAgent(agent);
+    const attachAgents = (agents: HostAgentsService): void => {
+      liveAgents = agents;
+      for (const agent of agents.list?.() ?? []) {
+        syncAgent(agent);
+      }
+    };
+
+    if (liveAgents) {
+      attachAgents(liveAgents);
     }
 
     if (typeof ctx?.on === "function") {
       for (const eventName of ["agent/created", "agent-preset/selected"] as const) {
         const unsub = ctx.on(eventName, (...args: unknown[]) => {
-          const agent = extractAgentFromEvent(args);
-          if (agent) syncAgent(agent);
+          const target = extractEventTarget(args);
+          if (target.agent) syncAgent(target.agent);
+          else if (target.sessionId) syncSession(target.sessionId);
         });
         if (typeof unsub === "function") disposers.push(unsub);
       }
@@ -142,17 +183,20 @@ export function mountZhizhangTools(
       disposers,
       toolCount: specs.length,
       registry,
+      attachAgents,
       syncAgent,
       syncSession,
     };
   }
 
+  const specs = createZhizhangAgentTools(workspace, { requireAgentContext: false });
   const disposers = registerHostTools(registrar, specs, {
     when: ({ agent }, spec) => isToolAllowedForFocus(workspace.getSessionFocus(agent.id), spec),
   });
   return {
     disposers,
     toolCount: specs.length,
+    attachAgents: () => {},
     syncAgent: () => {},
     syncSession: () => {},
   };

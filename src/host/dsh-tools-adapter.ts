@@ -62,6 +62,9 @@ export interface HostToolDefinition {
   readonly name: string;
   readonly description: string;
   readonly host: "independent";
+  /** DSH 0.4.0 ToolDefinition concurrency flag (`true` for read-only tools). */
+  readonly isConcurrencySafe: boolean;
+  /** Retained for legacy DSH 0.2.x/internal consumers; safely ignored by DSH 0.4 projectToolSchema. */
   readonly readOnly: boolean;
   readonly timeoutMs: number;
   readonly parameters: AgentToolParameterSchema | FlatParameterSchemaSpec;
@@ -89,6 +92,7 @@ export class ScopedAgentToolRegistry<TTool extends { readonly name: string } = H
   implements HostToolRegistry<TTool>
 {
   private readonly defs = new Map<string, TTool>();
+  private readonly included = new Set<HostToolRegistry<TTool>>();
   private readonly byRef = new WeakMap<object, ReadonlySet<string>>();
   private readonly byId = new Map<string, ReadonlySet<string>>();
 
@@ -102,12 +106,26 @@ export class ScopedAgentToolRegistry<TTool extends { readonly name: string } = H
     };
   }
 
+  include(registry: HostToolRegistry<TTool>): Disposer {
+    if (registry === this) {
+      throw new HostToolContractError("<registry>", "include", "INVALID_TOOL_COMPOSITION");
+    }
+    this.included.add(registry);
+    return () => {
+      this.included.delete(registry);
+    };
+  }
+
   has(name: string): boolean {
-    return this.defs.has(name);
+    if (this.defs.has(name)) return true;
+    for (const child of this.included) {
+      if (child.get(name) !== undefined) return true;
+    }
+    return false;
   }
 
   size(): number {
-    return this.defs.size;
+    return this.getAll().length;
   }
 
   set(agent: HostAgent, names: readonly string[]): void {
@@ -134,7 +152,7 @@ export class ScopedAgentToolRegistry<TTool extends { readonly name: string } = H
   private validateNames(names: readonly string[]): ReadonlySet<string> {
     const next = new Set<string>();
     for (const name of names) {
-      if (!this.defs.has(name)) {
+      if (!this.has(name)) {
         throw new HostToolContractError(name, "name", "unregistered-tool");
       }
       next.add(name);
@@ -160,20 +178,45 @@ export class ScopedAgentToolRegistry<TTool extends { readonly name: string } = H
   }
 
   get(name: string, scope?: unknown): TTool | undefined {
-    const tool = this.defs.get(name);
-    if (!tool) return undefined;
-    if (scope === undefined) return tool;
-    const allowed = this.resolveAllowed(scope);
-    return allowed?.has(name) ? tool : undefined;
+    const direct = this.defs.get(name);
+    if (direct) {
+      if (scope === undefined) return direct;
+      const allowed = this.resolveAllowed(scope);
+      return allowed?.has(name) ? direct : undefined;
+    }
+    for (const child of this.included) {
+      const fromChild = child.get(name, scope);
+      if (fromChild !== undefined) return fromChild;
+    }
+    return undefined;
   }
 
   getAll(scope?: unknown): readonly TTool[] {
-    if (scope === undefined) return [...this.defs.values()];
-    const allowed = this.resolveAllowed(scope);
-    if (!allowed || allowed.size === 0) return [];
     const list: TTool[] = [];
-    for (const [name, tool] of this.defs.entries()) {
-      if (allowed.has(name)) list.push(tool);
+    const seen = new Set<string>();
+    if (scope === undefined) {
+      for (const [name, tool] of this.defs.entries()) {
+        seen.add(name);
+        list.push(tool);
+      }
+    } else {
+      const allowed = this.resolveAllowed(scope);
+      if (allowed && allowed.size > 0) {
+        for (const [name, tool] of this.defs.entries()) {
+          if (allowed.has(name)) {
+            seen.add(name);
+            list.push(tool);
+          }
+        }
+      }
+    }
+    for (const child of this.included) {
+      for (const tool of child.getAll(scope)) {
+        if (!seen.has(tool.name)) {
+          seen.add(tool.name);
+          list.push(tool);
+        }
+      }
     }
     return list;
   }
@@ -295,6 +338,9 @@ export function assertHostToolDefinition(
   if (tool.host !== "independent") {
     throw new HostToolContractError(name, "host", "independent-required");
   }
+  if (typeof tool.isConcurrencySafe !== "boolean") {
+    throw new HostToolContractError(name, "isConcurrencySafe", "boolean-required");
+  }
   if (typeof tool.readOnly !== "boolean") {
     throw new HostToolContractError(name, "readOnly", "boolean-required");
   }
@@ -345,6 +391,7 @@ export function toHostToolDefinition(
     name: spec.name,
     description: spec.description,
     host: "independent",
+    isConcurrencySafe: spec.readOnly,
     readOnly: spec.readOnly,
     timeoutMs: spec.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS,
     parameters: canonicalizeJsonKeys(rawParameters),

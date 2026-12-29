@@ -271,6 +271,78 @@ export function createStrictToolRegistrar({ failOn = null, failWith = null } = {
   };
 }
 
+export function createV4ToolRegistrar() {
+  const direct = new Map();
+  const included = [];
+  const disposed = [];
+  const validateTool = (tool) => {
+    if (!tool || typeof tool !== "object") throw new TypeError("tool definition must be an object");
+    if (typeof tool.name !== "string" || !/^[a-z][a-z0-9_]{2,63}$/.test(tool.name)) {
+      throw new TypeError(`invalid tool name: ${tool?.name}`);
+    }
+    if (tool.host !== "independent") {
+      throw new TypeError(`tool "${tool.name}" must declare host: "independent"`);
+    }
+    if (typeof tool.isConcurrencySafe !== "boolean") {
+      throw new TypeError(`tool "${tool.name}" must declare boolean isConcurrencySafe`);
+    }
+  };
+  const get = (name, scope) => {
+    if (direct.has(name)) return direct.get(name);
+    for (const reg of included) {
+      const hit = reg.get(name, scope);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const getAll = (scope) => {
+    const out = new Map(direct);
+    for (const reg of included) {
+      for (const tool of reg.getAll(scope)) {
+        out.set(tool.name, tool);
+      }
+    }
+    return [...out.values()];
+  };
+  return {
+    included,
+    disposed,
+    register(tool) {
+      validateTool(tool);
+      direct.set(tool.name, tool);
+      return () => {
+        direct.delete(tool.name);
+        disposed.push(tool.name);
+      };
+    },
+    include(registry) {
+      if (
+        !registry
+        || typeof registry.register !== "function"
+        || typeof registry.include !== "function"
+        || typeof registry.get !== "function"
+        || typeof registry.getAll !== "function"
+      ) {
+        throw new TypeError("included registry must implement HostToolRegistry");
+      }
+      for (const tool of registry.getAll(undefined)) validateTool(tool);
+      included.push(registry);
+      return () => {
+        const idx = included.indexOf(registry);
+        if (idx >= 0) included.splice(idx, 1);
+        disposed.push("included-registry");
+      };
+    },
+    get,
+    getAll,
+    async invoke(name, args, exec) {
+      const tool = get(name, exec?.agent);
+      if (!tool) throw new Error(`tool not available for scope: ${name}`);
+      return tool.execute(args, exec);
+    },
+  };
+}
+
 export function createMockSystemPromptRegistrar({ fail = false } = {}) {
   const sections = [];
   const disposed = [];
@@ -297,11 +369,13 @@ export function createMockSystemPromptRegistrar({ fail = false } = {}) {
   };
 }
 
-export function createMockDsHHost({ llm, readAsset, tools, systemPrompt, cordis = false } = {}) {
+export function createMockDsHHost({ llm, readAsset, tools, agents, systemPrompt, cordis = false } = {}) {
   const routes = new Map();
   const disposedPaths = [];
   const logs = [];
   const scopeDisposers = [];
+  const eventListeners = new Map();
+  const pendingInjects = [];
   let effectDisposer = null;
   let closed = false;
 
@@ -311,6 +385,29 @@ export function createMockDsHHost({ llm, readAsset, tools, systemPrompt, cordis 
     }
     return new TextEncoder().encode(`export const __zhizhangAsset = ${JSON.stringify(path)};\n`);
   });
+
+  const on = (event, listener, options) => {
+    if (options !== undefined && (typeof options !== "object" || options === null)) {
+      throw new TypeError("Cordis 4.3 ctx.on options must be an EventOptions object");
+    }
+    let list = eventListeners.get(event);
+    if (!list) {
+      list = [];
+      eventListeners.set(event, list);
+    }
+    if (options?.prepend) list.unshift(listener);
+    else list.push(listener);
+    return () => {
+      const idx = list.indexOf(listener);
+      if (idx >= 0) list.splice(idx, 1);
+    };
+  };
+
+  const emit = (event, ...args) => {
+    for (const listener of [...(eventListeners.get(event) ?? [])]) {
+      listener(...args);
+    }
+  };
 
   const ctx = {
     connection: {
@@ -330,33 +427,70 @@ export function createMockDsHHost({ llm, readAsset, tools, systemPrompt, cordis 
         logs.push({ message, details });
       },
     },
+    on,
     effect(setup) {
       effectDisposer = setup();
     },
   };
 
   if (!cordis && tools !== undefined) ctx.tools = tools;
+  if (!cordis && agents !== undefined) ctx.agents = agents;
   if (!cordis && systemPrompt !== undefined) ctx.systemPrompt = systemPrompt;
 
-  if (cordis) {
-    const services = { connection: ctx.connection, llm: ctx.llm, tools, systemPrompt };
-    ctx.get = (name) => services[name];
-    ctx.inject = (deps, callback) => {
-      if (!deps.every((dep) => services[dep] !== undefined)) return () => {};
-      const scoped = {
-        ...ctx,
-        effect(setup) {
-          scopeDisposers.push(setup());
-        },
-      };
-      callback(scoped);
-      return async () => {
-        while (scopeDisposers.length > 0) {
-          const dispose = scopeDisposers.pop();
-          if (typeof dispose === "function") await dispose();
-        }
-      };
+  const services = { connection: ctx.connection, llm: ctx.llm, tools, agents, systemPrompt };
+
+  const makeScopedCtx = () => {
+    const localDisposers = [];
+    const scoped = {
+      ...ctx,
+      get: (name) => services[name],
+      inject: (deps, callback) => runInject(deps, callback, localDisposers),
+      on,
+      effect(setup) {
+        const d = setup();
+        localDisposers.push(d);
+        scopeDisposers.push(d);
+      },
     };
+    return { scoped, localDisposers };
+  };
+
+  const runInject = (deps, callback, ownerDisposers = scopeDisposers) => {
+    let active = false;
+    let entryDisposers = [];
+    const activate = () => {
+      if (active || !deps.every((dep) => services[dep] !== undefined)) return;
+      active = true;
+      const { scoped, localDisposers } = makeScopedCtx();
+      entryDisposers = localDisposers;
+      callback(scoped);
+    };
+    const record = { deps, activate };
+    pendingInjects.push(record);
+    activate();
+    const dispose = async () => {
+      const idx = pendingInjects.indexOf(record);
+      if (idx >= 0) pendingInjects.splice(idx, 1);
+      while (entryDisposers.length > 0) {
+        const d = entryDisposers.pop();
+        if (typeof d === "function") await d();
+      }
+    };
+    if (ownerDisposers !== scopeDisposers) ownerDisposers.push(dispose);
+    return dispose;
+  };
+
+  if (cordis) {
+    ctx.get = (name) => services[name];
+    ctx.inject = (deps, callback) => runInject(deps, callback);
+  }
+
+  function registerLateService(name, service) {
+    services[name] = service;
+    if (!cordis) ctx[name] = service;
+    for (const entry of [...pendingInjects]) {
+      entry.activate();
+    }
   }
 
   function route(subPath) {
@@ -423,6 +557,8 @@ export function createMockDsHHost({ llm, readAsset, tools, systemPrompt, cordis 
     disposedPaths,
     logs,
     readAsset: assetReader,
+    emit,
+    registerLateService,
     route,
     get,
     getState: (query = {}) => getJson("/state", query),

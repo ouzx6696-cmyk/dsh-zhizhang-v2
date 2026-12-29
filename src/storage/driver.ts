@@ -1,9 +1,8 @@
 // The driver seam for the authoritative store.
 //
-// Per V2.3 Res#4, `node:sqlite` is frozen as the runtime driver (matching
-// `engines.node >= 24.15.0`). Keeping the driver behind this seam ensures
-// `openDatabase` applies safe connection defaults (`timeout`, foreign keys,
-// defensive mode) and exposes online backup cleanly.
+// `node:sqlite` is the runtime driver (matching `engines.node`: `^24.22.3 || >=26.13.1`).
+// Keeping the driver behind this seam ensures `openDatabase` applies safe connection
+// defaults (`timeout`, foreign keys, defensive mode) and exposes online backup cleanly.
 
 import { DatabaseSync, backup } from "node:sqlite";
 

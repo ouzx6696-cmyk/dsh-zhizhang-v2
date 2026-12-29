@@ -1,51 +1,57 @@
-# V2 workspace rules
+# Zhizhang V2 Workspace Rules (`@zhizhang/dsh-workbench`)
 
-This file governs only this independent V2 workspace. It does not replace or modify the v1.x rules in the original repository.
+This file governs engineering boundaries, protected business semantics, and verification practices for this repository (`@zhizhang/dsh-workbench` v4.0.0). It does not replace or modify the v1.x rules in the separate Electron repository (`dsh-zhizhang`).
 
-## Current scope
+## Scope & independence
 
-- The repository contains the engineering skeleton and test-only samples. The acceptance samples live under `test/`. Shared contracts go under `src/contracts/` after review.
-- Keep V2 independent from the original Electron application. Do not add Pi SDK integration, Electron code, v1.x workspace migration, legacy API or disk-format compatibility, or retired flags.
-- Do not assume DsH Host, Client, Slot, identity, command, or lifecycle APIs. Add platform adapters only after the target version is verified in an authorized isolated profile and the relevant contract is recorded.
-- Do not modify the original repository or its author baseline from this workspace. The original V2 baseline remains immutable.
-- Do not install bundles, access or modify a DSH profile, call real models, access networks for model work, incur fees, configure remotes, or publish without explicit authorization.
+- Keep this repository independent from the original Electron application. Do not add Pi SDK integration, Electron code, v1.x workspace migration, legacy desktop API or disk-format compatibility, or retired flags.
+- Maintain **zero runtime dependencies** in `package.json` (`dependencies` must remain absent/empty). Only `devDependencies` (`typescript`, `@deepseek-ai/schemastery`) and Node.js built-ins (including `node:sqlite`) are allowed at runtime.
+- Do not install bundles into a user's live DSH profile, call real paid models, incur fees, configure git remotes, or publish packages without explicit authorization.
 
-## Boundaries
+## Architectural boundaries
 
-- `contracts/` owns shared types and schemas after they are reviewed and frozen.
-- `host/` is the composition and verified Host adapter boundary; it must not own domain rules.
-- The DsH host surface is declared **only** in `host/dsh-adapter.ts`; the upstream tool shape lives **only** in `host/dsh-tools-adapter.ts`. Every other module depends on those narrow interfaces. Until decision #5 authorizes an isolated-profile recording, both files are explicitly marked "inferred from public docs" and must not be described as verified.
-- `storage/` owns persistence mechanics; domain packages must not import Host or Client code.
-- `workflow/` owns orchestration and run state, not author decisions or business state transitions.
-- `domain/shared/`, `domain/fanqie/`, and `domain/toutiao/` own separate business rules; the two product domains must not import each other.
-- `client/` consumes public contracts and application operations; it must not access storage directly.
-- `bundle/` owns packaging metadata only; it must not become a second business-logic entrypoint.
+All dependency directions are enforced by `test/12-architecture-guards.test.mjs`:
 
-Do not freeze public APIs, business states, title rules, scenario mappings, budgets, or persistence formats in placeholder modules. Capture author decisions and approved contracts before implementation.
-
-## Local verification
-
-- Use the Node and TypeScript versions recorded in `README.md` and `package.json`.
-- `npm run check` must be read-only and emit no build artifacts.
-- `npm run test` must be deterministic, local-only, and use Node's built-in test runner.
-- `npm run build` may write only to ignored `dist/`; do not treat a successful build as Host or Bundle verification.
-- No package installation scripts or network-dependent checks are part of the default verification path.
+- `src/contracts/` owns shared types, command names, error codes, DTOs, and protected business constants.
+- `src/domain/shared/`, `src/domain/fanqie/`, and `src/domain/toutiao/` own pure, zero-I/O business rules. The two product domains must never import each other, nor import `storage/`, `host/`, or `client/`.
+- `src/application/` owns use-case services, workspace composition (`author-workspace.ts`), product-line modules (`ProductLineModule`), Agent collaboration, and proposal approval.
+- `src/workflow/` owns context slot assembly, 4-layer prefix caching, token budgets, prompts, and run/stage orchestration—not author business decisions.
+- `src/storage/` owns `node:sqlite` persistence, atomic transactions, command journal, event log, projections, FTS5 search, backups, and delivery export.
+- `src/host/` is the composition root and DsH adapter boundary; it must not own product-line business rules.
+  - The DsH host service surface is declared **only** in `src/host/dsh-adapter.ts`; the upstream tool runtime shape lives **only** in `src/host/dsh-tools-adapter.ts`. Every other module depends on those narrow interfaces.
+  - Current host adapters are aligned against published DSH `0.3.0-rc.5` / `0.4.0-rc.1` contracts and verified by offline integration tests; always record live isolated-profile verification before tagging a production release.
+- `src/client/` consumes public contracts and `/api/zhizhang/*` HTTP endpoints; it must never access SQLite or storage directly, and must keep zero `innerHTML` usage.
+- `src/bundle/` owns packaging metadata (`cordis.patch.yml` and `locale/*.json`) only; it must not become a second business-logic entrypoint.
 
 ## Protected business rules
 
-The author-protected v1.x business semantics are the Toutiao title cap `34`, the QA pass line `84`, at most two editorial rejections, at most two automatic QA refinement rounds, the fixed delivery ending, and both product lines' status word tables and transition constraints. V2 keeps the semantics and rebuilds the implementation; none of these may be changed, widened, narrowed or re-derived without explicit author authorization. Recorded v1.x divergences (for example the micro title applicability) are evidence for the author, never a licence to pick a side.
+The author-protected business semantics are:
 
-**Single definition site**: these constants live only in `src/contracts/protected-rules.ts` (pure `as const`, browser-safe, zero imports). Domain and client modules import or re-export them unchanged; no other file may restate the values. The single exception is the browser-served mirror `src/client/contracts/protected-rules.ts` (the workbench is served under `/api/zhizhang/` and cannot import `src/contracts/`); it must stay a verbatim copy of the canonical export block, enforced by `test/01-contracts-protected.test.mjs`. Consolidating a value into that module is not a semantic change, but altering a value there is — it needs explicit author authorization and a guard test asserting the original number.
+- Toutiao title length cap: `34` (`TITLE_MAX`; micro-articles take no title)
+- Toutiao QA pass score: `84` (`QA_PASS_SCORE`)
+- Toutiao automatic QA refinement limit: `2` rounds (`QA_REFINEMENT_LIMIT`)
+- Fanqie editorial rejection limit: `2` (`EDITORIAL_REJECTION_LIMIT`)
+- Fixed Toutiao delivery ending (`DELIVERY_ENDING`)
+- Both product lines' status tables (`CHAPTER_STATES`, `ARTICLE_STATES`) and state transition constraints
 
-## Records that live outside this repository
+None of these values or transition semantics may be changed, widened, narrowed, or re-derived without explicit author authorization.
 
-The contract draft, the freeze checklist and the task tracker live in the original workspace under its locally ignored `plans/v2.0/`. This repository holds only code and test-only samples; do not copy the plan here and do not treat it as a public dependency. When a count, status or fixture reference changes here, update the plan records in the same round.
+**Single definition site**: these constants live only in `src/contracts/protected-rules.ts` (pure `as const`, browser-safe, zero imports). Domain and client modules import or re-export them unchanged; no other file may restate the values. The single exception is the browser-served mirror `src/client/contracts/protected-rules.ts` (served under `/api/zhizhang/` where `src/contracts/` is unreachable); it must remain a verbatim copy of the canonical export block, enforced by `test/01-contracts-protected.test.mjs`.
+
+## Local verification
+
+- Target Node.js `^24.22.3 || >=26.13.1`, TypeScript `5.8.3`, and `@deepseek-ai/schemastery` `3.21.0` as recorded in `package.json` and `README.md`.
+- `npm run check` must stay read-only and emit no build artifacts.
+- `npm test` must remain deterministic, local-only, and run on Node's built-in test runner (`node --test "test/*.test.mjs"`).
+- `npm run build` writes only to ignored `dist/`; a passing build verifies compilation and bundling, not live DSH host behavior.
+- Regenerate `docs/schema.md` via `npm run docs:schema` whenever database tables, columns, indexes, views, or triggers change.
+- No network-dependent checks or package postinstall scripts may enter the default verification path.
 
 ## Test layout rule
 
-Node's default test discovery runs every `.mjs` under `test/` as a test file, so a shared support module placed there is executed as a test and inflates the reported count. Shared fixtures live outside `test/` (currently `support/`). Keep it that way, and keep the reported total equal to the sum of the `test/*.test.mjs` files.
+Node's test discovery runs every `.mjs` under `test/` as a test file. Keep all shared test helpers and fixtures outside `test/` (in `support/`, currently `support/harness.mjs`) so `test/` contains only `*.test.mjs` files—enforced by `test/12-architecture-guards.test.mjs`.
 
-## Sample limits
+## Offline verification limits
 
-- The offline samples under `test/` prove local behaviour only. Their SQLite schema, protocol fields and state names are not the frozen contract, and they do not select the target Host driver.
-- No sample authenticates or authorizes an actor. Identity, permission boundaries and tool isolation must be proven against the real target Host before any Agent-facing capability ships.
+- Offline tests under `test/` validate local contracts, domain rules, SQLite persistence, HTTP routes, Agent tool scoping, and client logic against mock DsH hosts.
+- Final host compatibility (bundle installation, sidebar/conversation/settings slot rendering, theme sync, and live Agent tool invocation) must be verified in an authorized isolated DSH Web profile before release.

@@ -1,20 +1,28 @@
 import packageInfo from "../package.json" with { type: "json" };
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { CLIENT_JS_MODULES } from "../src/client/manifest.ts";
-import { createWorkbenchFrameProps, registerWorkbenchSlots, resolveWorkbenchUrl } from "../src/client/slot.ts";
+import {
+  CLIENT_SLOT_INJECT,
+  createWorkbenchFrameProps,
+  registerWorkbenchSlots,
+  resolveWorkbenchUrl,
+} from "../src/client/slot.ts";
 import {
   defineParameters,
   openOutputSchema,
+  ScopedAgentToolRegistry,
   toFlatParameterSpec,
   toHostToolDefinition,
 } from "../src/host/dsh-tools-adapter.ts";
 import { applyWorkbench, name as pluginName } from "../src/host/plugin.ts";
 import {
+  assertRejectsContract,
   createMockDsHHost,
   createMockSystemPromptRegistrar,
   createStrictToolRegistrar,
+  createV4ToolRegistrar,
   withTempDir,
 } from "../support/harness.mjs";
 
@@ -129,10 +137,11 @@ test("declarative Agent tools register 27 strict sorted tools (3 core + 22 Fanqi
         "zhizhang_submit_draft",
       ]);
 
-      // Upstream wire objects must never leak non-standard proposalOnly keys, must declare host:'independent', and must keep sorted property keys
+      // Upstream wire objects must never leak non-standard proposalOnly keys, must declare host:'independent' and isConcurrencySafe, and must keep sorted property keys
       for (const tool of toolReg.tools) {
         assert.equal("proposalOnly" in tool, false, `Tool ${tool.name} leaked non-standard proposalOnly key`);
         assert.equal(tool.host, "independent", `Tool ${tool.name} must declare host: "independent" for DSH 0.3/0.4`);
+        assert.equal(tool.isConcurrencySafe, tool.readOnly, `Tool ${tool.name} isConcurrencySafe must match readOnly`);
         const propKeys = Object.keys(tool.parameters.properties);
         assert.deepEqual(propKeys, [...propKeys].sort(), `Tool ${tool.name} properties must be canonically sorted`);
       }
@@ -185,7 +194,119 @@ test("declarative Agent tools register 27 strict sorted tools (3 core + 22 Fanqi
   });
 });
 
-test("dsh-tools-adapter supports DsH flat parameter DSL and client slot mounts plugins.bundle.settings", () => {
+test("DSH 0.4.0 AgentToolRegistry include(), exec.agent guard, product scoping, late agents sync, and systemPrompt session/scope resolution", async () => {
+  // Unit-check ScopedAgentToolRegistry.include() composition & self-cycle guard
+  const parentReg = new ScopedAgentToolRegistry();
+  const childReg = new ScopedAgentToolRegistry();
+  assert.throws(() => parentReg.include(parentReg), /INVALID_TOOL_COMPOSITION/);
+  const sampleDef = toHostToolDefinition({
+    name: "zhizhang_child_probe",
+    description: "子注册表探针",
+    readOnly: true,
+    parameters: defineParameters({}, []),
+    outputSchema: openOutputSchema("探针输出"),
+    execute: () => ({ ok: true }),
+  });
+  childReg.register(sampleDef);
+  const disposeChild = parentReg.include(childReg);
+  assert.equal(parentReg.has("zhizhang_child_probe"), true);
+  assert.equal(parentReg.get("zhizhang_child_probe")?.name, "zhizhang_child_probe");
+  disposeChild();
+  assert.equal(parentReg.has("zhizhang_child_probe"), false);
+
+  await withTempDir("zhizhang-dsh04-", async (dataDirectory) => {
+    const toolReg = createV4ToolRegistrar();
+    const promptReg = createMockSystemPromptRegistrar();
+    // Mount WITHOUT `agents` initially to verify Cordis late-binding resilience
+    const host = createMockDsHHost({ tools: toolReg, systemPrompt: promptReg, cordis: true });
+
+    applyWorkbench(
+      host.ctx,
+      { dataDirectory, defaultProvider: "deepseek", defaultModel: "deepseek-chat" },
+      { readAsset: host.readAsset },
+    );
+
+    try {
+      assert.equal(toolReg.included.length, 1);
+
+      // Unscoped execution in DSH 0.4 include() mode MUST reject when exec.agent is missing
+      const unscopedTool = toolReg.get("zhizhang_read_focus", undefined);
+      assert.ok(unscopedTool, "unscoped lookup should return definition per DSH 0.4 ToolRegistry contract");
+      assert.equal(unscopedTool.isConcurrencySafe, true);
+      await assertRejectsContract(
+        () => unscopedTool.execute({}, {}),
+        "gate.denied",
+        { action: "zhizhang_read_focus", reason: "agent-context-required" },
+      );
+
+      // Prepare Fanqie and Toutiao projects
+      const fqProj = (await host.command("project.create", { product: "fanqie", name: "雪中试剑" })).body.result.id;
+      const fqDoc = (await host.command("document.create", { projectId: fqProj, title: "第一章 落雪" })).body.result.id;
+      const ttProj = (await host.command("project.create", { product: "toutiao", name: "深度观察" })).body.result.id;
+      const ttDoc = (await host.command("document.create", { projectId: ttProj, title: "科技评论", mode: "short", line: "资讯线" })).body.result.id;
+
+      // Bind restored session BEFORE `agents` service finishes loading in Cordis
+      const agentRestored = { id: "sess-restored-fq" };
+      const agentNew = { id: "sess-new-tt" };
+      const liveAgents = [agentRestored];
+      await host.command("focus.set", { sessionId: agentRestored.id, projectId: fqProj, documentId: fqDoc });
+
+      // Late-mount Cordis `agents` service -> restored Fanqie session must sync immediately
+      host.registerLateService("agents", { list: () => [...liveAgents] });
+      const fqTools = toolReg.getAll(agentRestored).map((t) => t.name);
+      assert.equal(fqTools.length, 25, "Fanqie session should expose 3 core + 22 Fanqie tools");
+      assert.equal(fqTools.includes("zhizhang_read_tree"), true);
+      assert.equal(fqTools.includes("zhizhang_read_article"), false, "Fanqie session must NOT expose Toutiao tools");
+      assert.equal(fqTools.includes("zhizhang_plan_toutiao_article"), false);
+
+      // New unbound agent created via `agent/created` starts with 0 tools
+      liveAgents.push(agentNew);
+      host.emit("agent/created", { agent: agentNew });
+      assert.equal(toolReg.getAll(agentNew).length, 0);
+
+      // Binding new agent to Toutiao via /command focus.set exposes ONLY Core + Toutiao (5 tools)
+      await host.command("focus.set", { sessionId: agentNew.id, projectId: ttProj, documentId: ttDoc });
+      const ttTools = toolReg.getAll(agentNew).map((t) => t.name).sort();
+      assert.deepEqual(ttTools, [
+        "zhizhang_patch_paragraphs",
+        "zhizhang_plan_toutiao_article",
+        "zhizhang_read_article",
+        "zhizhang_read_focus",
+        "zhizhang_submit_draft",
+      ]);
+
+      // Executing a scoped Toutiao tool with exec.agent succeeds
+      const artOut = await toolReg.invoke(
+        "zhizhang_read_article",
+        { projectId: ttProj, documentId: ttDoc },
+        { agent: agentNew },
+      );
+      assert.equal(artOut.active.title, "科技评论");
+
+      // `agent-preset/selected` with bare string sessionId or { agent } preserves visibility
+      host.emit("agent-preset/selected", agentNew.id);
+      assert.equal(toolReg.getAll(agentNew).length, 5);
+      host.emit("agent-preset/selected", { agent: agentRestored });
+      assert.equal(toolReg.getAll(agentRestored).length, 25);
+
+      // Unbinding clears visible tools back to 0
+      await host.command("focus.set", { sessionId: agentNew.id, projectId: null, documentId: null });
+      assert.equal(toolReg.getAll(agentNew).length, 0);
+
+      // systemPrompt resolves both DSH 0.3/0.4 `ctx.session.id` and `ctx.scope.id`
+      const promptViaSession = promptReg.renderAll({ session: { id: agentRestored.id } });
+      const promptViaScope = promptReg.renderAll({ scope: { id: agentRestored.id } });
+      assert.match(promptViaSession, /雪中试剑/);
+      assert.match(promptViaScope, /雪中试剑/);
+      assert.equal(promptReg.renderAll({ session: { id: agentNew.id } }), "");
+    } finally {
+      await host.close();
+    }
+    assert.equal(toolReg.included.length, 0);
+  });
+});
+
+test("dsh-tools-adapter, DSH 0.4 manifest/locale details, and client slot plugins.bundle.settings React 19 safety", () => {
   const schema = defineParameters(
     {
       projectId: { type: "string", description: "项目 ID" },
@@ -213,13 +334,33 @@ test("dsh-tools-adapter supports DsH flat parameter DSL and client slot mounts p
   );
   assert.equal("proposalOnly" in flatTool, false);
   assert.equal(flatTool.host, "independent");
+  assert.equal(flatTool.isConcurrencySafe, true);
   assert.equal(flatTool.parameters.projectId.required, true);
+
+  // Manifest & locale detail contracts for DSH 0.4.0
+  assert.deepEqual([...CLIENT_SLOT_INJECT], ["slots", "theme"]);
+  assert.equal(packageInfo.engines.node, "^24.22.3 || >=26.13.1");
+  assert.equal(packageInfo.devDependencies["@deepseek-ai/schemastery"], "3.21.0");
+  assert.ok(packageInfo.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-plugin-manager"));
+  assert.ok(packageInfo.dsh.client.inject.includes("@deepseek-ai/dsh-client-ui-theme"));
+  for (const loc of ["zh", "en"]) {
+    const localeJson = JSON.parse(readFileSync(new URL(`../src/bundle/locale/${loc}.json`, import.meta.url), "utf8"));
+    assert.ok(localeJson.meta?.detail, `locale/${loc}.json must declare meta.detail`);
+    assert.equal(existsSync(new URL(`../${localeJson.meta.detail}`, import.meta.url)), true);
+  }
+  assert.equal(existsSync(new URL("../docs/detail-preview.svg", import.meta.url)), true);
 
   // Client slot registration covers main, sidebar.panellist, conversation.view, and plugins.bundle.settings
   const registered = [];
+  let hookCalls = 0;
   const fakeReact = {
-    useRef: (value) => ({ current: value }),
-    useEffect: () => {},
+    useRef: (value) => {
+      hookCalls += 1;
+      return { current: value };
+    },
+    useEffect: () => {
+      hookCalls += 1;
+    },
     createElement(tag, props, ...children) {
       return { tag, props, children };
     },
@@ -230,7 +371,7 @@ test("dsh-tools-adapter supports DsH flat parameter DSL and client slot mounts p
         factory();
       },
       register(descriptor, component) {
-        registered.push({ descriptor, rendered: component({ apiBase: "https://dsh.example.com/sub/" }) });
+        registered.push({ descriptor, component });
       },
     },
   };
@@ -239,11 +380,38 @@ test("dsh-tools-adapter supports DsH flat parameter DSL and client slot mounts p
     registered.map((item) => item.descriptor.name),
     ["main", "sidebar.panellist", "conversation.view", "plugins.bundle.settings"],
   );
+
   const settingsSlot = registered.find((item) => item.descriptor.name === "plugins.bundle.settings");
+
+  // Unrelated DSH 0.4 bundle subject must return null WITHOUT calling any React hooks (React 19 Rules of Hooks)
+  hookCalls = 0;
+  const foreignRender = settingsSlot.component({
+    apiBase: "https://dsh.example.com/sub/",
+    subject: { kind: "bundle", pkg: { name: "@other/plugin", rows: [{ id: "other-plugin" }] } },
+  });
+  assert.equal(foreignRender, null);
+  assert.equal(hookCalls, 0, "SettingsWorkbench must not call hooks before returning null for unrelated bundles");
+
+  // Matching DSH 0.4 bundle subject delegates to inner SettingsWorkbenchFrame component
+  const ownWrapper = settingsSlot.component({
+    apiBase: "https://dsh.example.com/sub/",
+    subject: { kind: "bundle", pkg: { name: "@zhizhang/dsh-workbench", rows: [{ id: "zhizhang-workbench" }] } },
+  });
+  assert.equal(typeof ownWrapper.tag, "function");
+  const ownIframe = ownWrapper.tag(ownWrapper.props);
   assert.equal(
-    settingsSlot.rendered.props.src,
+    ownIframe.props.src,
     "https://dsh.example.com/sub/api/zhizhang/workbench?view=settings",
   );
+
+  // Row subject matching also works
+  const rowWrapper = settingsSlot.component({
+    apiBase: "https://dsh.example.com/sub/",
+    subject: { kind: "row", pkg: { name: "@other/wrapper" }, row: { id: "zhizhang-workbench" } },
+  });
+  assert.equal(typeof rowWrapper.tag, "function");
+
   assert.equal(resolveWorkbenchUrl({ view: "settings", apiBase: "https://dsh.example.com" }).searchParams.get("view"), "settings");
   assert.equal(createWorkbenchFrameProps({ view: "settings" })["data-zhizhang-view"], "settings");
+  assert.equal(createWorkbenchFrameProps({ view: "conversation" }).style.isolation, "isolate");
 });

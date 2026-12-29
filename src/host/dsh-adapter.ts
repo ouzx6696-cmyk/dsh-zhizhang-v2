@@ -34,7 +34,7 @@ export interface HostLogger {
 /** Upstream DSH 0.3/0.4 ToolRegistry shape passed to `ctx.tools.include(registry)`. */
 export interface HostToolRegistry<TTool = unknown> {
   register(tool: TTool): Disposer;
-  include?(registry: HostToolRegistry<TTool>): Disposer;
+  include(registry: HostToolRegistry<TTool>): Disposer;
   get(name: string, scope?: unknown): TTool | undefined;
   getAll(scope?: unknown): readonly TTool[];
 }
